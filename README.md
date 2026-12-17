@@ -1,0 +1,91 @@
+# Unified Travel
+
+A responsive multimodal discovery and trip-planning application. Search one sample network across flights, trains, buses, metro, ferries, taxis, cars, walking and cycling. Compare connected itineraries, inspect routes on a map, save journeys and plan trips.
+
+## What works
+
+- Unified search, one-way/return/multi-city legs, autocomplete, location permission, flexible dates, mode/time/budget/duration/transfer filters and sorting.
+- Connected journey calculation with local time zones, transfer buffers, estimated costs, distance and emissions.
+- Side-by-side comparisons with configurable rows, best-value highlighting, share links and printing.
+- Lazy-loaded OpenStreetMap route maps, destination guides, optional weather, calendar downloads, shareable plans, packing lists and expenses.
+- Guest data on the current device. With PostgreSQL configured, email/password accounts, optional Google/GitHub sign-in, session revocation, profiles, saved travellers and preferences are available.
+- Moderated reviews, feedback, admin roles, provider toggles, announcements and event analytics.
+- A deterministic planning assistant works without credentials. An optional language model can select among validated demo candidates.
+- Stripe and Razorpay server-side order and signature-verification adapters are provided for future authorized booking integrations.
+
+## Important data boundaries
+
+**All transport services, prices, schedules, availability and emissions in this repository are illustrative demo data.** They do not represent live inventory. The sample network covers a limited set of cities and connections. Operators are linked for independent verification. Return and multi-city searches show each leg separately.
+
+No real tickets are issued or payments collected. Connecting authorized transport APIs, verified quotes, booking lifecycle persistence and payment checkout UI is required before selling tickets. Payment webhook endpoints verify signatures and record delivery hashes only. They never mark a booking confirmed. No provider credentials are included.
+
+The preferred Python/FastAPI and Redis/Celery stack is represented here by a single Next.js server API and PostgreSQL to support a straightforward Netlify deployment. Provider interfaces in `lib/providers.ts`, `lib/live.ts`, `lib/payments.ts` and `lib/assistant.ts` isolate integrations. Add a separate worker or service when live providers require durable jobs.
+
+## Local development
+
+Use Node.js 22 or newer.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open http://localhost:3000. Guest search, comparison, planning and local storage work immediately.
+
+For accounts and administration, start PostgreSQL and migrate:
+
+```sh
+docker compose up -d postgres
+cp .env.example .env.local
+```
+
+Set `DATABASE_URL=postgresql://travel:local-development-only@localhost:5432/travel` in `.env.local`, then run:
+
+```sh
+npm run migrate
+npm run dev
+```
+
+Register an account, then promote it using a trusted database console:
+
+```sql
+UPDATE users SET role = 'admin' WHERE email = 'your-admin-email@example.com';
+```
+
+Admin access is enforced server-side. The included Compose password is for local development only.
+
+## Netlify deployment
+
+1. Connect this GitHub repository to a new Netlify project.
+2. Use Node 22 and build command `npm run build`. Netlify detects the Next.js runtime from the project.
+3. Create a managed PostgreSQL database. Set `DATABASE_URL` and `APP_URL` to the exact HTTPS production origin in Netlify environment variables, including the Functions scope.
+4. Run `npm run migrate` from a trusted machine with the production `DATABASE_URL`. This creates the schema without deleting existing data.
+5. Deploy. Guest browsing works without a database. Accounts and admin functions require the database and migration.
+6. Promote the first administrator using the SQL above.
+
+Use a pooled connection string suitable for serverless deployments. Keep secrets in Netlify environment variables. Redeploy after changing runtime configuration.
+
+## Optional integrations
+
+- Google and GitHub OAuth use `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET`. Register callback URLs `APP_URL/api/oauth/google` and `APP_URL/api/oauth/github`. Existing password accounts are never linked automatically. Google sign-in accepts authoritative Gmail or Workspace email identities.
+- Password recovery uses `RESEND_API_KEY` and `EMAIL_FROM` with a verified sender domain. Reset links expire after 30 minutes and revoke existing sessions.
+- Set `LLM_ENDPOINT` to an HTTPS OpenAI-compatible chat completions endpoint with `LLM_API_KEY` and `LLM_MODEL`. The model receives the query and a small list of demo candidates. Only a matching candidate ID is accepted. The offline planner remains available on failure.
+- Set `WEATHER_ENDPOINT` to a licensed Open-Meteo-compatible forecast endpoint and optionally `WEATHER_API_KEY`. Check the provider's commercial terms before enabling it. Weather is fetched only on request.
+- Stripe and Razorpay keys are server-only. Webhook routes are `/api/webhooks/stripe` and `/api/webhooks/razorpay`. Gateway adapters must receive a server-verified quote from an authorized transport provider before creating an order.
+
+## Validation
+
+```sh
+npm test
+npm run build
+```
+
+Tests cover multimodal routing, time zones, filters, fare totals, validation and disabled providers. A production deployment also needs database/OAuth integration testing, security review, licensed data contracts and load testing.
+
+## Operations and privacy
+
+Passwords use salted scrypt. Sessions use random tokens stored as hashes, secure HTTP-only cookies in production, same-origin mutation checks and database-backed authentication rate limits. OAuth uses state and PKCE. User input is validated and SQL is parameterized. Shared links contain the selected data in the URL fragment, so share them only with intended recipients. Trip sharing omits notes and expense entries.
+
+Use managed PostgreSQL backups with point-in-time recovery and test restores. Restrict database access and rotate secrets. Set retention and deletion policies for accounts, sessions, analytics, rate-limit rows and reviews before public launch. In-app reminders require the app to be open. Email verification, background push, account deletion, live service-status adapters and automated retention jobs remain deployment work.
+
+Map tiles are requested from OpenStreetMap only when a route map is opened. Review its tile usage policy for production traffic. Destination photography is sourced from Unsplash and stored locally for fast loading. Image identifiers are recorded in `public/images/CREDITS.md`.
