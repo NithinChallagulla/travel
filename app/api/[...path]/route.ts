@@ -8,6 +8,7 @@ import {byId,places} from "@/lib/travel";
 import {assistantReply} from "@/lib/assistant";
 import {weatherFor,statusProviders} from "@/lib/live";
 import {tflStatus} from "@/lib/tfl";
+import {tboReady,tboSupports} from "@/lib/tbo";
 import {mailReady,sendReset} from "@/lib/mail";
 import {randomBytes,createHash} from "node:crypto";
 export const runtime="nodejs";
@@ -33,7 +34,7 @@ export async function GET(req:NextRequest,ctx:Context) {
         const {rows}=await db().query("SELECT value FROM site_settings WHERE key='announcement'");
         announcement=String(rows[0]?.value?.text??"");
       } catch {}
-      return json({database:databaseReady(),google:!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET),github:!!(process.env.GITHUB_CLIENT_ID&&process.env.GITHUB_CLIENT_SECRET),demo:true,announcement,mail:mailReady()});
+      return json({database:databaseReady(),google:!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET),github:!!(process.env.GITHUB_CLIENT_ID&&process.env.GITHUB_CLIENT_SECRET),demo:process.env.ENABLE_DEMO_NETWORK==="true",tbo:tboReady()&&(databaseReady()||process.env.NODE_ENV==="development"),announcement,mail:mailReady()});
     }
     if(action==="session") return json({user:await currentUser()});
     if(action==="tfl/status") {
@@ -70,7 +71,7 @@ export async function GET(req:NextRequest,ctx:Context) {
         db().query("SELECT kind,count(*)::int AS count FROM events GROUP BY kind"),
         db().query("SELECT key,value FROM site_settings")
       ]);
-      return json({users:users.rows,events:events.rows,reviews:reviews.rows,counts:counts.rows,settings:Object.fromEntries(settings.rows.map(r=>[r.key,r.value])),providers:["demo","tfl","flix"],database:"connected"});
+      return json({users:users.rows,events:events.rows,reviews:reviews.rows,counts:counts.rows,settings:Object.fromEntries(settings.rows.map(r=>[r.key,r.value])),providers:["demo","tfl","flix","tbo"],database:"connected"});
     }
     return json({error:"Not found"},404);
   } catch { return json({error:"Service unavailable. Check database configuration."},503); }
@@ -90,7 +91,18 @@ export async function POST(req:NextRequest,ctx:Context) {
         const {rows}=await db().query("SELECT value FROM site_settings WHERE key='providers'");
         if(Array.isArray(rows[0]?.value?.disabled)) disabled=rows[0].value.disabled;
       } catch {}
-      const result=await searchProviders(q,disabled);
+      const clientIp=req.headers.get("x-nf-client-connection-ip")??(process.env.NODE_ENV==="development"?process.env.TBO_SERVER_IP:undefined);
+      let supplierIp=clientIp;
+      if(tboReady()&&tboSupports(q)&&supplierIp&&databaseReady()) {
+        try {
+          if(!await rateLimit("tbo-search:"+supplierIp,30)||!await rateLimit("tbo-global",500))supplierIp=undefined;
+        } catch { supplierIp=undefined; }
+      } else if(tboReady()&&process.env.NODE_ENV==="production") {
+        // Distributed limits protect paid supplier access on serverless instances.
+        supplierIp=undefined;
+      }
+      const result=await searchProviders(q,disabled,supplierIp);
+      if(tboReady()&&tboSupports(q)&&!disabled.includes("tbo")&&!supplierIp)result.partial=true;
       if(databaseReady()) {
         try { await event("search",{origin:q.origin,destination:q.destination}); } catch {}
       }
@@ -185,7 +197,7 @@ export async function POST(req:NextRequest,ctx:Context) {
       if(user.role!=="admin") return json({error:"Admin access required"},403);
       const v=z.discriminatedUnion("key",[
         z.object({key:z.literal("announcement"),value:z.object({text:z.string().max(250)})}),
-        z.object({key:z.literal("providers"),value:z.object({disabled:z.array(z.enum(["demo","tfl","flix"])).max(3)})})
+        z.object({key:z.literal("providers"),value:z.object({disabled:z.array(z.enum(["demo","tfl","flix","tbo"])).max(4)})})
       ]).parse(body);
       await db().query("INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()",[v.key,JSON.stringify(v.value)]);
       await event("settings",{key:v.key},user.id);return json({ok:true});

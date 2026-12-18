@@ -106,7 +106,7 @@ export function localDay(ms:number,zone:string) {
   return `${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
 }
 export type Segment = Edge & { depart:number; arrive:number; km:number; fromPlace?:Place; toPlace?:Place };
-export type Journey = { id:string; segments:Segment[]; cost:number; duration:number; wait:number; km:number; transfers:number; co2:number; depart:number; arrive:number; dataType:"demo"|"operator"; source?:"tfl"|"flix"; nativeFare?:{amount:number;currency:"GBP"}; priceKnown?:boolean };
+export type Journey = { id:string; segments:Segment[]; cost:number; duration:number; wait:number; km:number; transfers:number; co2:number; depart:number; arrive:number; dataType:"demo"|"operator"; source?:"tfl"|"flix"|"tbo"; nativeFare?:{amount:number;currency:"GBP"}; priceKnown?:boolean; liveDetails?:{seats?:number;description:string;boarding?:string[];dropping?:string[]} };
 export function segmentPlace(s:Segment,side:"from"|"to"):Place {
   return (side==="from"?s.fromPlace:s.toPlace)??byId[s[side]];
 }

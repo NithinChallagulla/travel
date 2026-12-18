@@ -15,7 +15,27 @@ A responsive multimodal discovery and trip-planning application. Search connecte
 
 ## Important data boundaries
 
-The demo network contains synthetic schedules, fares and emissions. Operator results are labelled separately. Transport for London (TfL) journey planning and London line status are connected to the public API. FlixBus India timetable import is available as an opt-in build integration. Neither source provides seat inventory or a bookable quote here. Return and multi-city searches show each leg separately.
+The demo network contains synthetic schedules, fares and emissions and is disabled by default. Set `ENABLE_DEMO_NETWORK=true` only for demonstrations. Operator results are labelled separately. Transport for London (TfL) journey planning and London line status are connected to the public API. FlixBus India timetable import is available as an opt-in build integration. Neither source provides seat inventory or a bookable quote here. Return and multi-city searches show each leg separately.
+
+## Live Indian bus and flight search
+
+The server includes a [TBO Universal Bus API](https://apidoc.tektravels.com/Bus/Default.aspx) and [Air API](https://apidoc.tektravels.com/flight/) search adapter. It authenticates with approved agency credentials, resolves bus city IDs, and requests supplier results. Bus results include reported seats, published fares and boarding points when supplied. Flight results currently cover direct domestic economy flights for mapped airports. Prices are search-time amounts in INR and must be revalidated before any booking. Inventory depends on the supplier agreement.
+
+To activate, obtain API access and the applicable production approval from TBO. Set these server-only variables in Netlify Functions, then deploy.
+
+```text
+TBO_ENABLED=true
+TBO_USERNAME=your_api_username
+TBO_PASSWORD=your_api_password
+TBO_SERVER_IP=your_supplier_approved_public_server_ip
+DATABASE_URL=your_pooled_postgres_connection
+```
+
+Run the existing database migration. Production supplier searches use database-backed per-client and global rate limits. Confirm TBO's IP allowlisting requirements with TBO. Netlify's ordinary outbound IPs may change, so a supplier-approved fixed egress arrangement may be needed. Credentials and tokens must never be committed or exposed in browser variables. The adapter uses HTTPS endpoints and does not issue tickets. Live access has not been verified without an approved account.
+
+## Indian Railways
+
+For live train availability and fares, IRCTC provides the [Train Information Enquiry Service policy](https://contents.irctc.co.in/en/TIES_Policy.pdf). Its scheme requires approval, integration charges and an agreement. Booking has separate authorization requirements. No IRCTC credentials or private technical specification are included, so live Indian train search is currently unavailable. Obtain the approved TIES interface specification and test access to implement and verify the rail adapter. Public timetable data cannot establish current seat availability or reservation status.
 
 ## Transport sources
 

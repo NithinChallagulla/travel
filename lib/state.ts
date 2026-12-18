@@ -18,7 +18,9 @@ export const journeySchema=z.object({
   })).min(1).max(12),cost:z.number(),duration:z.number(),wait:z.number(),km:z.number(),
   transfers:z.number(),co2:z.number(),depart:z.number(),arrive:z.number(),dataType:z.enum(["demo","operator"]),
   nativeFare:z.object({amount:z.number().nonnegative(),currency:z.literal("GBP")}).optional(),priceKnown:z.boolean().optional(),
-  source:z.enum(["tfl","flix"]).optional()
+  source:z.enum(["tfl","flix","tbo"]).optional(),
+  liveDetails:z.object({seats:z.number().int().nonnegative().optional(),description:z.string().max(200),
+    boarding:z.array(z.string().max(200)).max(20).optional(),dropping:z.array(z.string().max(200)).max(20).optional()}).optional()
 }).refine(j=>j.segments.every(s=>(!!byId[s.from]||s.fromPlace?.id===s.from)&&(!!byId[s.to]||s.toPlace?.id===s.to)),"Unknown journey location");
 export const searchSchema=z.object({
   origin:z.string().max(80),destination:z.string().max(80),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
