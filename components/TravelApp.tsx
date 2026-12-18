@@ -3,6 +3,16 @@ import {useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from "r
 import dynamic from "next/dynamic";
 import {ArrowRight,ArrowRightLeft,ArrowLeft,ArrowUpRight,Plane,TrainFront,BusFront,Ship,Car,Footprints,Bike,TramFront,Compass,MapPin,CalendarDays,Users,SlidersHorizontal,Search,ChevronDown,ChevronRight,Bookmark,GitCompareArrows,Map as MapIcon,Menu,X,Sun,Moon,Globe,Clock3,Route,Wallet,Check,Plus,Trash2,Sparkles,MessageCircle,UserRound,ShieldCheck,Heart,Star,Navigation,LocateFixed,Luggage,ClipboardList,LayoutDashboard,LogOut,Settings2,ExternalLink,CalendarPlus,Info,Leaf,Send,RefreshCw,Printer,Share2,Minus,Ticket,Mountain,MapPinned} from "lucide-react";
 import {byId,segmentPlace,type Place,type Mode,type Journey,type Search as SearchQuery} from "@/lib/travel";
+import {redbusRouteUrl} from "@/lib/redbus-link";
+type SourceStatus="disabled"|"not_configured"|"unsupported"|"limited"|"location_unavailable"|"unavailable"|"searched";
+const sourceMessages:Partial<Record<SourceStatus,string>>={
+  disabled:"The live supplier has been disabled by the site administrator.",
+  not_configured:"Live inventory is not connected. The site administrator needs to configure an approved supplier.",
+  unsupported:"The configured supplier does not support this search.",
+  limited:"Live search is temporarily limited. Please try again later.",
+  location_unavailable:"One or both places could not be matched to the live supplier's city list.",
+  unavailable:"The live supplier could not complete the search. Please try again later."
+};
 import {emptyState,stateSchema,journeySchema,type TravelState} from "@/lib/state";
 const RouteMap=dynamic(()=>import("./RouteMap"),{ssr:false,loading:()=> <div className="map-loading">Loading map…</div>});
 type View="Discover"|"Results"|"Trips"|"Compare"|"Assistant"|"Community"|"Account"|"Admin"|"Guide";
@@ -114,6 +124,7 @@ export default function TravelApp() {
   const [sort,setSort]=useState<"best"|"cheapest"|"fastest"|"direct">("best");
   const [flexible,setFlexible]=useState(false),[earliest,setEarliest]=useState(""),[latest,setLatest]=useState("");
   const [results,setResults]=useState<Journey[][]>([]),[queries,setQueries]=useState<SearchQuery[]>([]),[legIndex,setLegIndex]=useState(0);
+  const [sourceStatuses,setSourceStatuses]=useState<SourceStatus[]>([]);
   const [compare,setCompare]=useState<Journey[]>([]),[mapJourney,setMapJourney]=useState<Journey|null>(null),[expanded,setExpanded]=useState("");
   const [compareFields,setCompareFields]=useState<CompareField[]>([...fieldNames]),[hiddenFields,setHiddenFields]=useState<CompareField[]>([]);
   const [assistantText,setAssistantText]=useState(""),[chat,setChat]=useState<{who:string;text:string}[]>([]);
@@ -237,15 +248,16 @@ export default function TravelApp() {
     try {
       const data=await Promise.all(qs.map(async q=>{
         const dates=flexible?[-1,0,1].map(n=>shiftDate(q.date,n)):[q.date];
-        const responses=await Promise.all(dates.map(date=>api<{journeys:Journey[];partial:boolean}>("search",{...q,date})));
+        const responses=await Promise.all(dates.map(date=>api<{journeys:Journey[];partial:boolean;sourceStatus:SourceStatus}>("search",{...q,date})));
         const journeys=[...new Map(responses.flatMap(r=>r.journeys).map(j=>[j.id,j])).values()];
         journeys.sort((a,b)=>sort==="cheapest"?priceValue(a)-priceValue(b):sort==="fastest"?a.duration-b.duration:sort==="direct"?a.transfers-b.transfers:(priceValue(a)/100+a.duration/15+a.transfers*25)-(priceValue(b)/100+b.duration/15+b.transfers*25));
-        return {journeys:journeys.slice(0,50),partial:responses.some(r=>r.partial)};
+        return {journeys:journeys.slice(0,50),partial:responses.some(r=>r.partial),
+          sourceStatus:responses.find(r=>r.sourceStatus==="searched")?.sourceStatus??responses[0].sourceStatus};
       }));
-      setResults(data.map(d=>d.journeys));setQueries(qs);
+      setResults(data.map(d=>d.journeys));setQueries(qs);setSourceStatuses(data.map(d=>d.sourceStatus));
       if(data.some(d=>d.partial))notify("Some transport sources are unavailable or limited.");
       updateState(s=>({...s,history:[...qs,...s.history].slice(0,50)}));
-    } catch(err){setResults([]);setQueries(qs);setError((err as Error).message);}
+    } catch(err){setResults([]);setSourceStatuses([]);setQueries(qs);setError((err as Error).message);}
     finally {setBusy(false);}
   }
   function toggleSave(j:Journey){
@@ -402,13 +414,18 @@ export default function TravelApp() {
       </>}
       {view==="Results"&&<><div className="page-title"><button className="text-btn" onClick={()=>navigate("Discover")}><ArrowLeft size={16}/> Discover</button><h1>Journey results</h1><p>Compare routes across available transport sources.</p>{!config.tbo&&<p className="muted">Live Indian bus and flight search requires an approved TBO connection. See the deployment guide.</p>}</div>{searchBox}
         <div className="result-header"><div><div className="eyebrow">TRANSPORT NETWORK</div><h2>{queries[legIndex]?`${byId[queries[legIndex].origin]?.name} → ${byId[queries[legIndex].destination]?.name}`:"Available journeys"}</h2>
-          <p>{busy?"Searching transport sources…":(results[legIndex]?.length??0)+" journeys found · Check each result for its data source"}</p>
+          <p>{busy?"Searching transport sources…":sourceStatuses[legIndex]&&sourceStatuses[legIndex]!=="searched"?"Live search unavailable":(results[legIndex]?.length??0)+" journeys found · Check each result for its data source"}</p>
           {queries[legIndex]&&<button className="text-btn" onClick={()=>favoriteRoute(queries[legIndex].origin,queries[legIndex].destination)}><Heart size={16} fill={state.favorites.includes(queries[legIndex].origin+"|"+queries[legIndex].destination)?"currentColor":"none"}/> Favorite route</button>}</div>
           {queries[legIndex]&&byId[queries[legIndex].origin]?.country==="UK"&&<button className="text-btn" onClick={()=>{setTflLines(null);setTflError("");setModal("tfl");void api<{lines:{id:string;name:string;status:string}[]}>("tfl/status").then(r=>setTflLines(r.lines)).catch(()=>setTflError("TfL status is currently unavailable."));}}>London line status</button>}
           <label className="sort-label">Sort by <select value={sort} onChange={e=>{const v=e.target.value as typeof sort;setSort(v);const sorted=[...(results[legIndex]??[])].sort((a,b)=>v==="cheapest"?priceValue(a)-priceValue(b):v==="fastest"?a.duration-b.duration:v==="direct"?a.transfers-b.transfers:(priceValue(a)/100+a.duration/15+a.transfers*25)-(priceValue(b)/100+b.duration/15+b.transfers*25));setResults(r=>r.map((x,i)=>i===legIndex?sorted:x));}}><option value="best">Best overall</option><option value="cheapest">Cheapest</option><option value="fastest">Fastest</option><option value="direct">Fewest transfers</option></select></label></div>
         {queries.length>1&&<div className="tabs">{queries.map((q,i)=><button className={legIndex===i?"active":""} key={i} onClick={()=>setLegIndex(i)}>Leg {i+1}: {byId[q.origin]?.name} → {byId[q.destination]?.name}</button>)}</div>}
         {busy?<div className="skeleton"/>:error?<div className="empty-state">{error}<button className="outline" onClick={()=>void runSearch()}>Retry</button></div>:
-          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>No matching routes</h3><p>Try fewer filters or another supported city. Live Indian rail availability requires an approved IRCTC connection. Bus and flight coverage depends on the configured supplier.</p><button className="outline" onClick={()=>{setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
+          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>{sourceStatuses[legIndex]&&sourceStatuses[legIndex]!=="searched"?"Live inventory unavailable":"No matching routes"}</h3>
+            <p>{sourceMessages[sourceStatuses[legIndex]]??"No offers matched this search. Try fewer filters or another supported city."}</p>
+            {queries[legIndex]?.modes?.includes("Bus")&&(()=>{const q=queries[legIndex],a=byId[q.origin],b=byId[q.destination];
+              const url=a&&b?redbusRouteUrl(a.name,b.name):undefined;
+              return url?<a className="outline" href={url} target="_blank" rel="noopener noreferrer">View route on redBus ↗</a>:null;})()}
+            <button className="outline" onClick={()=>{setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
       </>}
       {view==="Trips"&&<><div className="page-title"><div className="eyebrow">YOUR WORKSPACE</div><h1>My trips</h1><p>Saved journeys, plans and recent searches.</p></div>
         <div className="section-row"><h2>Trip plans</h2><button className="primary" onClick={()=>setModal("plan")}><Plus size={17}/> New plan</button></div>

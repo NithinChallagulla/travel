@@ -119,7 +119,10 @@ export async function POST(req:NextRequest,ctx:Context) {
       if(databaseReady()) {
         try { await event("search",{origin:q.origin,destination:q.destination}); } catch {}
       }
-      return json(result);
+      const sourceStatus=disabled.includes("tbo")?"disabled":!tboReady()?"not_configured":
+        !tboSupports(q)?"unsupported":!supplierIp?"limited":result.locationUnavailable?"location_unavailable":
+        result.partial?"unavailable":"searched";
+      return json({...result,sourceStatus});
     }
     if(action==="assistant") return json(await assistantReply(z.object({message:z.string().min(1).max(1000),budget:z.number().positive().optional()}).parse(body)));
     if(!databaseReady()) return json({error:"Account storage is not configured. Set DATABASE_URL and run the migration."},503);

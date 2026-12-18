@@ -10,6 +10,7 @@ export function tboReady() {
   return process.env.TBO_ENABLED==="true"&&!!process.env.TBO_USERNAME&&!!process.env.TBO_PASSWORD&&
     isIP(process.env.TBO_SERVER_IP??"")!==0;
 }
+export class SupplierLocationError extends Error {}
 export function tboSupports(q:Search) {
   const a=byId[q.origin],b=byId[q.destination];
   if(!a||!b||a.id===b.id)return false;
@@ -144,7 +145,7 @@ export async function tboJourneys(q:Search,clientIp?:string):Promise<Journey[]> 
     if(q.modes?.length&&!q.modes.includes("Bus"))return [];
     const t=await token();
     const [origin,destination]=await Promise.all([supplierBusId(q.origin,clientIp),supplierBusId(q.destination,clientIp)]);
-    if(origin===undefined||destination===undefined||origin===destination)return [];
+    if(origin===undefined||destination===undefined||origin===destination)throw new SupplierLocationError("Locations do not match supplier cities.");
     const r=await post(bus+"/Search",{TokenId:t,EndUserIp:clientIp,OriginId:origin,
       DestinationId:destination,DateOfJourney:q.date.replaceAll("-","/"),PreferredCurrency:"INR"});
     const result=r.BusSearchResult as {ResponseStatus:number;BusResults?:BusResult[]}|undefined;

@@ -1,5 +1,5 @@
 import type {Mode,Search,Journey} from "./travel";
-import {tboJourneys} from "./tbo";
+import {tboJourneys,SupplierLocationError} from "./tbo";
 
 export interface TransportProvider {
   id:string; modes:Mode[];
@@ -16,5 +16,6 @@ export async function searchProviders(query:Search,disabled:string[]=[],clientIp
   journeys.sort((a,b)=>query.sort==="cheapest"?a.cost-b.cost:query.sort==="fastest"?a.duration-b.duration:
     query.sort==="direct"?a.transfers-b.transfers:
     (a.cost/100+a.duration/15+a.transfers*25)-(b.cost/100+b.duration/15+b.transfers*25));
-  return {journeys:journeys.slice(0,50),partial:results.some(r=>r.status==="rejected")};
+  return {journeys:journeys.slice(0,50),partial:results.some(r=>r.status==="rejected"),
+    locationUnavailable:results.some(r=>r.status==="rejected"&&r.reason instanceof SupplierLocationError)};
 }
