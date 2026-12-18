@@ -1,17 +1,25 @@
 import {z} from "zod";
+import {byId} from "./travel";
 export const prefsSchema=z.object({
   currency:z.enum(["INR","USD","EUR","GBP"]).default("INR"),
   language:z.enum(["en","hi"]).default("en"), timezone:z.string().max(80).default("Asia/Kolkata"),
   notify:z.boolean().default(false), name:z.string().max(80).default("")
 });
+const operatorPlace=z.object({id:z.string().regex(/^(tfl|flix):[-a-zA-Z0-9.,_]+$/),name:z.string().max(200),
+  country:z.string(),kind:z.enum(["City","Airport","Station","Port"]),lat:z.number().min(-90).max(90),
+  lng:z.number().min(-180).max(180),zone:z.string()}).refine(p=>p.kind==="Station"&&
+    (p.id.startsWith("tfl:")?p.country==="UK"&&p.zone==="Europe/London":p.country==="India"&&p.zone==="Asia/Kolkata"));
 export const journeySchema=z.object({
   id:z.string().max(1500),segments:z.array(z.object({
     from:z.string(),to:z.string(),mode:z.enum(["Flight","Train","Bus","Metro","Ferry","Taxi","Car","Walk","Cycle"]),
     minutes:z.number(),fare:z.number(),departure:z.number(),provider:z.string(),co2:z.number(),
-    depart:z.number(),arrive:z.number(),km:z.number()
-  })).min(1).max(4),cost:z.number(),duration:z.number(),wait:z.number(),km:z.number(),
-  transfers:z.number(),co2:z.number(),depart:z.number(),arrive:z.number(),dataType:z.literal("demo")
-});
+    depart:z.number(),arrive:z.number(),km:z.number(),
+    fromPlace:operatorPlace.optional(),toPlace:operatorPlace.optional()
+  })).min(1).max(12),cost:z.number(),duration:z.number(),wait:z.number(),km:z.number(),
+  transfers:z.number(),co2:z.number(),depart:z.number(),arrive:z.number(),dataType:z.enum(["demo","operator"]),
+  nativeFare:z.object({amount:z.number().nonnegative(),currency:z.literal("GBP")}).optional(),priceKnown:z.boolean().optional(),
+  source:z.enum(["tfl","flix"]).optional()
+}).refine(j=>j.segments.every(s=>(!!byId[s.from]||s.fromPlace?.id===s.from)&&(!!byId[s.to]||s.toPlace?.id===s.to)),"Unknown journey location");
 export const searchSchema=z.object({
   origin:z.string().max(80),destination:z.string().max(80),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   maxTransfers:z.number().int().min(0).max(3).optional(),budget:z.number().positive().optional(),

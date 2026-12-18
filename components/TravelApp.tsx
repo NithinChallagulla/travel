@@ -2,9 +2,9 @@
 import {useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from "react";
 import dynamic from "next/dynamic";
 import {ArrowRight,ArrowRightLeft,ArrowLeft,ArrowUpRight,Plane,TrainFront,BusFront,Ship,Car,Footprints,Bike,TramFront,Compass,MapPin,CalendarDays,Users,SlidersHorizontal,Search,ChevronDown,ChevronRight,Bookmark,GitCompareArrows,Map as MapIcon,Menu,X,Sun,Moon,Globe,Clock3,Route,Wallet,Check,Plus,Trash2,Sparkles,MessageCircle,UserRound,ShieldCheck,Heart,Star,Navigation,LocateFixed,Luggage,ClipboardList,LayoutDashboard,LogOut,Settings2,ExternalLink,CalendarPlus,Info,Leaf,Send,RefreshCw,Printer,Share2,Minus,Ticket,Mountain,MapPinned} from "lucide-react";
-import {places,byId,modes,edges,localDay,type Mode,type Journey,type Search as SearchQuery} from "@/lib/travel";
+import {places,byId,modes,edges,segmentPlace,type Place,type Mode,type Journey,type Search as SearchQuery} from "@/lib/travel";
 import {emptyState,stateSchema,journeySchema,type TravelState} from "@/lib/state";
-import {operatorLinks} from "@/lib/providers";
+import {operatorLinks} from "@/lib/links";
 const RouteMap=dynamic(()=>import("./RouteMap"),{ssr:false,loading:()=> <div className="map-loading">Loading map…</div>});
 type View="Discover"|"Results"|"Trips"|"Compare"|"Assistant"|"Community"|"Account"|"Admin"|"Guide";
 type User={id:string;name:string;email:string;role:"user"|"admin"};
@@ -41,11 +41,11 @@ function downloadFile(name:string,content:string,type:string) {
 const icalTime=(ms:number)=>new Date(ms).toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");
 const icalText=(s:string)=>s.replace(/\\/g,"\\\\").replace(/\n/g,"\\n").replace(/[,;]/g,c=>"\\"+c);
 function calendarJourney(j:Journey) {
-  const a=byId[j.segments[0].from].name,b=byId[j.segments.at(-1)!.to].name;
+  const a=segmentPlace(j.segments[0],"from").name,b=segmentPlace(j.segments.at(-1)!,"to").name;
   downloadFile("journey.ics",["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Unified Travel//EN","BEGIN:VEVENT",
     "UID:"+encodeURIComponent(j.id)+"@unifiedtravel","DTSTAMP:"+icalTime(Date.now()),"DTSTART:"+icalTime(j.depart),
-    "DTEND:"+icalTime(j.arrive),"SUMMARY:"+icalText("Demo journey: "+a+" to "+b),
-    "DESCRIPTION:"+icalText("Illustrative itinerary. Confirm with operators before travel."),
+    "DTEND:"+icalTime(j.arrive),"SUMMARY:"+icalText((j.dataType==="demo"?"Demo journey: ":"Journey: ")+a+" to "+b),
+    "DESCRIPTION:"+icalText("Confirm times and fares with the operator before travel."),
     "END:VEVENT","END:VCALENDAR"].join("\r\n"),"text/calendar");
 }
 async function api<T=Record<string,unknown>>(path:string,body?:unknown):Promise<T> {
@@ -99,7 +99,9 @@ export default function TravelApp() {
   const [view,setView]=useState<View>("Discover"),[theme,setTheme]=useState<"light"|"dark">("light");
   const [state,setState]=useState<TravelState>(emptyState),[user,setUser]=useState<User|null>(null);
   const [config,setConfig]=useState<Config>({database:false,google:false,github:false,demo:true});
-  const [ready,setReady]=useState(false),[modal,setModal]=useState<"auth"|"filters"|"map"|"plan"|"traveler"|"review"|"feedback"|"resetRequest"|"resetComplete"|null>(null);
+  const [ready,setReady]=useState(false),[modal,setModal]=useState<"auth"|"filters"|"map"|"plan"|"traveler"|"review"|"feedback"|"resetRequest"|"resetComplete"|"tfl"|null>(null);
+  const [tflLines,setTflLines]=useState<{id:string;name:string;status:string}[]|null>(null);
+  const [tflError,setTflError]=useState("");
   const [resetToken,setResetToken]=useState("");
   const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[authMode,setAuthMode]=useState<"login"|"register">("login");
   const [type,setType]=useState<TripType>("One way"),[legs,setLegs]=useState<Leg[]>([{origin:"vijayawada",destination:"new-delhi",date:""}]),[returnDate,setReturnDate]=useState("");
@@ -118,8 +120,12 @@ export default function TravelApp() {
   const syncRef=useRef<Promise<unknown>>(Promise.resolve());
   const notify=(msg:string)=>{setNotice(msg);if(toastTimer.current)clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setNotice(""),4000);};
   const money=(amount:number)=>new Intl.NumberFormat(state.prefs.language==="hi"?"hi-IN":"en-IN",{style:"currency",currency:state.prefs.currency,maximumFractionDigits:0}).format(amount*currencyRates[state.prefs.currency]);
-  const time=(ms:number,placeId:string)=>new Intl.DateTimeFormat(state.prefs.language==="hi"?"hi-IN":"en-GB",{hour:"2-digit",minute:"2-digit",timeZone:byId[placeId]?.zone??state.prefs.timezone,hourCycle:"h23"}).format(ms);
-  const day=(ms:number,id:string)=>new Intl.DateTimeFormat("en",{month:"short",day:"numeric",timeZone:byId[id]?.zone??"UTC"}).format(ms);
+  const zone=(p:string|Place)=>typeof p==="string"?byId[p]?.zone??state.prefs.timezone:p.zone;
+  const time=(ms:number,p:string|Place)=>new Intl.DateTimeFormat(state.prefs.language==="hi"?"hi-IN":"en-GB",{hour:"2-digit",minute:"2-digit",timeZone:zone(p),hourCycle:"h23"}).format(ms);
+  const day=(ms:number,p:string|Place)=>new Intl.DateTimeFormat("en",{month:"short",day:"numeric",timeZone:zone(p)}).format(ms);
+  const priceValue=(j:Journey)=>j.priceKnown===false?Infinity:j.cost;
+  const journeyMoney=(j:Journey)=>j.priceKnown===false?"Fare unavailable":j.nativeFare
+    ?new Intl.NumberFormat("en-GB",{style:"currency",currency:j.nativeFare.currency}).format(j.nativeFare.amount):money(j.cost);
   const elapsed=(min:number)=>`${Math.floor(min/60)}h ${Math.round(min%60)}m`;
   async function loadAccount() {
     const {user}=await api<{user:User|null}>("session");
@@ -144,7 +150,7 @@ export default function TravelApp() {
     }
     if(hash) try {
       const list=journeySchema.array().max(4).parse(JSON.parse(decodeURIComponent(hash)));
-      if(list.every(j=>j.segments.every(s=>byId[s.from]&&byId[s.to]))) {setCompare(list);setView("Compare");}
+      if(list.every(j=>j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to")))) {setCompare(list);setView("Compare");}
     } catch {notify("This comparison link is invalid.");}
   // Initial bootstrap only.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -156,7 +162,7 @@ export default function TravelApp() {
     if(!shared)return;
     try {
       const imported=stateSchema.parse(JSON.parse(shared));
-      if(imported.plans.length!==1||!imported.saved.every(j=>j.segments.every(s=>byId[s.from]&&byId[s.to])))throw Error();
+      if(imported.plans.length!==1||!imported.saved.every(j=>j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to"))))throw Error();
       if(confirm("Import this shared trip plan?")) {
         setState(s=>({...s,plans:[{...imported.plans[0],id:crypto.randomUUID()},...s.plans].slice(0,50),
           saved:[...new Map([...imported.saved,...s.saved].map(j=>[j.id,j])).values()].slice(0,100)}));
@@ -217,7 +223,7 @@ export default function TravelApp() {
         const dates=flexible?[-1,0,1].map(n=>shiftDate(q.date,n)):[q.date];
         const responses=await Promise.all(dates.map(date=>api<{journeys:Journey[];partial:boolean}>("search",{...q,date})));
         const journeys=[...new Map(responses.flatMap(r=>r.journeys).map(j=>[j.id,j])).values()];
-        journeys.sort((a,b)=>sort==="cheapest"?a.cost-b.cost:sort==="fastest"?a.duration-b.duration:sort==="direct"?a.transfers-b.transfers:(a.cost/100+a.duration/15+a.transfers*25)-(b.cost/100+b.duration/15+b.transfers*25));
+        journeys.sort((a,b)=>sort==="cheapest"?priceValue(a)-priceValue(b):sort==="fastest"?a.duration-b.duration:sort==="direct"?a.transfers-b.transfers:(priceValue(a)/100+a.duration/15+a.transfers*25)-(priceValue(b)/100+b.duration/15+b.transfers*25));
         return {journeys:journeys.slice(0,50),partial:responses.some(r=>r.partial)};
       }));
       setResults(data.map(d=>d.journeys));setQueries(qs);
@@ -280,46 +286,49 @@ export default function TravelApp() {
     void navigator.clipboard.writeText(url).then(()=>notify("Comparison link copied")).catch(()=>notify("Copy the link from your address bar."));
     history.replaceState(null,"",url);
   }
-  function routeLabel(j:Journey){return byId[j.segments[0].from]?.name+" → "+byId[j.segments.at(-1)!.to]?.name;}
+  function routeLabel(j:Journey){return segmentPlace(j.segments[0],"from").name+" → "+segmentPlace(j.segments.at(-1)!,"to").name;}
   function moveField(index:number,delta:number) {
     setCompareFields(fields=>{const next=[...fields],to=index+delta;if(to<0||to>=next.length)return fields;[next[index],next[to]]=[next[to],next[index]];return next;});
   }
   function fieldValue(field:CompareField,j:Journey):ReactNode {
     switch(field) {
       case "Modes":return j.segments.map(s=>s.mode).join(" + ");
-      case "Estimated price":return money(j.cost);
+      case "Estimated price":return journeyMoney(j);
       case "Duration":return elapsed(j.duration);
       case "Transfers":return j.transfers;
       case "Wait":return elapsed(j.wait);
       case "Distance":return j.km+" km";
-      case "CO₂ estimate":return j.co2+" kg";
+      case "CO₂ estimate":return j.dataType==="operator"?"Unavailable":j.co2+" kg";
       case "Provider":return j.segments.map(s=>s.provider).join(", ");
-      case "Availability":return "Unverified demo";
+      case "Availability":return j.dataType==="demo"?"Unverified demo":"Check operator";
       default:return "Check operator";
     }
   }
   function bestField(field:CompareField,j:Journey) {
     const metric=field==="Estimated price"?"cost":field==="Duration"?"duration":field==="Transfers"?"transfers":field==="Wait"?"wait":field==="CO₂ estimate"?"co2":null;
-    return !!metric&&compare.length>1&&j[metric]===Math.min(...compare.map(x=>x[metric]));
+    return !!metric&&compare.length>1&&(metric!=="cost"||j.priceKnown!==false)&&(metric!=="co2"||j.dataType!=="operator")&&
+      j[metric]===Math.min(...compare.filter(x=>metric==="cost"?x.priceKnown!==false:metric==="co2"?x.dataType!=="operator":true).map(x=>x[metric]));
   }
   function showMap(j:Journey){return <button className="text-btn" onClick={()=>openMap(j)}><MapIcon size={16}/> Route map</button>;}
   function JourneyCard({j}:{j:Journey}) {
     const first=j.segments[0],last=j.segments.at(-1)!;
     const saved=state.saved.some(x=>x.id===j.id), selected=compare.some(x=>x.id===j.id);
     return <article className="journey-card">
-      <div className="journey-top"><div className="mode-chips">{j.segments.map((s,i)=><span key={i}><ModeIcon mode={s.mode}/>{s.mode}</span>)}</div><span className="demo-tag">Demo estimate</span></div>
-      <div className="journey-main"><div className="time-block"><strong>{time(j.depart,first.from)}</strong><small>{byId[first.from].name} · {day(j.depart,first.from)}</small></div>
+      <div className="journey-top"><div className="mode-chips">{j.segments.map((s,i)=><span key={i}><ModeIcon mode={s.mode}/>{s.mode}</span>)}</div><span className="demo-tag">{j.dataType==="demo"?"Demo estimate":j.source==="flix"?"FlixBus timetable":"TfL journey estimate"}</span></div>
+      <div className="journey-main"><div className="time-block"><strong>{time(j.depart,segmentPlace(first,"from"))}</strong><small>{segmentPlace(first,"from").name} · {day(j.depart,segmentPlace(first,"from"))}</small></div>
         <div className="timeline"><span>{elapsed(j.duration)}</span><div className="timeline-line"/><small>{j.transfers?j.transfers+" transfer"+(j.transfers>1?"s":""):"Direct"}</small></div>
-        <div className="time-block"><strong>{time(j.arrive,last.to)}</strong><small>{byId[last.to].name} · {day(j.arrive,last.to)}</small></div>
-        <div className="price"><strong>{money(j.cost)}</strong><small>Estimated total</small></div></div>
+        <div className="time-block"><strong>{time(j.arrive,segmentPlace(last,"to"))}</strong><small>{segmentPlace(last,"to").name} · {day(j.arrive,segmentPlace(last,"to"))}</small></div>
+        <div className="price"><strong>{journeyMoney(j)}</strong><small>{j.dataType==="operator"?(j.source==="flix"?"Schedule only":"Adult PAYG estimate"):"Estimated total"}</small></div></div>
       <div className="card-actions"><button className="text-btn" onClick={()=>{setExpanded(expanded===j.id?"":j.id);updateState(s=>({...s,recent:[j,...s.recent.filter(x=>x.id!==j.id)].slice(0,30)}));}}><ChevronDown size={16}/> {expanded===j.id?"Hide details":"Segment details"}</button>
         {showMap(j)}<span className="spacer"/><button className={"outline "+(selected?"chosen":"")} onClick={()=>toggleCompare(j)}><GitCompareArrows size={16}/>{selected?"Selected":"Compare"}</button>
         <button className={"outline "+(saved?"chosen":"")} onClick={()=>toggleSave(j)}><Bookmark size={16} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save"}</button></div>
       {expanded===j.id&&<div className="segments">{j.segments.map((s,i)=><div className="segment" key={i}><span className="segment-icon"><ModeIcon mode={s.mode}/></span>
-        <div><b>{byId[s.from].name} → {byId[s.to].name}</b><small>{s.mode} · {time(s.depart,s.from)}–{time(s.arrive,s.to)} · {s.minutes} min · {s.km} km</small></div>
-        {operatorLinks[s.mode]&&<a href={operatorLinks[s.mode]} target="_blank" rel="noreferrer">Operator site <ArrowUpRight size={14}/></a>}</div>)}
-        <p className="muted">Transfer wait {elapsed(j.wait)} · Approx. {j.co2} kg CO₂. Check schedules, accessibility, baggage and fares with the operator.</p>
-        <button className="text-btn" onClick={()=>calendarJourney(j)}><CalendarPlus size={16}/> Add demo itinerary to calendar</button></div>}
+        <div><b>{segmentPlace(s,"from").name} → {segmentPlace(s,"to").name}</b><small>{s.mode} · {time(s.depart,segmentPlace(s,"from"))}–{time(s.arrive,segmentPlace(s,"to"))} · {s.minutes} min · {s.km} km{j.dataType==="operator"?" straight-line":""}</small></div>
+        {(j.dataType==="operator"||operatorLinks[s.mode])&&<a href={j.dataType==="operator"?(j.source==="flix"?"https://www.flixbus.in/":"https://tfl.gov.uk/"):operatorLinks[s.mode]} target="_blank" rel="noreferrer">Operator site <ArrowUpRight size={14}/></a>}</div>)}
+        <p className="muted">Transfer wait {elapsed(j.wait)} · {j.dataType==="demo"?"Approx. "+j.co2+" kg CO₂. ":""}Check schedules, accessibility, baggage and fares with the operator.</p>
+        {j.dataType==="operator"&&j.source==="flix"&&<p><a href="https://www.flixbus.in/" target="_blank" rel="noreferrer">FlixBus India published timetable · Straight-line distance</a></p>}
+        {j.dataType==="operator"&&j.source!=="flix"&&<p><a href="https://tfl.gov.uk/" target="_blank" rel="noreferrer">Powered by Transport for London Journey Planner API</a></p>}
+        <button className="text-btn" onClick={()=>calendarJourney(j)}><CalendarPlus size={16}/> Add itinerary to calendar</button></div>}
     </article>;
   }
   const searchBox=<form className="search-panel" onSubmit={runSearch}>
@@ -373,13 +382,14 @@ export default function TravelApp() {
           <a href={`https://www.openstreetmap.org/?mlat=${byId[guideId].lat}&mlon=${byId[guideId].lng}#map=12/${byId[guideId].lat}/${byId[guideId].lng}`} target="_blank" rel="noreferrer">Explore on OpenStreetMap ↗</a></div>
       </>}
       {view==="Results"&&<><div className="page-title"><button className="text-btn" onClick={()=>navigate("Discover")}><ArrowLeft size={16}/> Discover</button><h1>Journey results</h1><p>Compare connected routes across transport modes.</p></div>{searchBox}
-        <div className="result-header"><div><div className="eyebrow">SAMPLE NETWORK</div><h2>{queries[legIndex]?`${byId[queries[legIndex].origin]?.name} → ${byId[queries[legIndex].destination]?.name}`:"Available journeys"}</h2>
-          <p>{busy?"Searching the demo network…":(results[legIndex]?.length??0)+" journeys found · Fares and schedules are illustrative"}</p>
+        <div className="result-header"><div><div className="eyebrow">TRANSPORT NETWORK</div><h2>{queries[legIndex]?`${byId[queries[legIndex].origin]?.name} → ${byId[queries[legIndex].destination]?.name}`:"Available journeys"}</h2>
+          <p>{busy?"Searching transport sources…":(results[legIndex]?.length??0)+" journeys found · Check each result for its data source"}</p>
           {queries[legIndex]&&<button className="text-btn" onClick={()=>favoriteRoute(queries[legIndex].origin,queries[legIndex].destination)}><Heart size={16} fill={state.favorites.includes(queries[legIndex].origin+"|"+queries[legIndex].destination)?"currentColor":"none"}/> Favorite route</button>}</div>
-          <label className="sort-label">Sort by <select value={sort} onChange={e=>{const v=e.target.value as typeof sort;setSort(v);const sorted=[...(results[legIndex]??[])].sort((a,b)=>v==="cheapest"?a.cost-b.cost:v==="fastest"?a.duration-b.duration:v==="direct"?a.transfers-b.transfers:(a.cost/100+a.duration/15+a.transfers*25)-(b.cost/100+b.duration/15+b.transfers*25));setResults(r=>r.map((x,i)=>i===legIndex?sorted:x));}}><option value="best">Best overall</option><option value="cheapest">Cheapest</option><option value="fastest">Fastest</option><option value="direct">Fewest transfers</option></select></label></div>
+          {queries[legIndex]&&byId[queries[legIndex].origin]?.country==="UK"&&<button className="text-btn" onClick={()=>{setTflLines(null);setTflError("");setModal("tfl");void api<{lines:{id:string;name:string;status:string}[]}>("tfl/status").then(r=>setTflLines(r.lines)).catch(()=>setTflError("TfL status is currently unavailable."));}}>London line status</button>}
+          <label className="sort-label">Sort by <select value={sort} onChange={e=>{const v=e.target.value as typeof sort;setSort(v);const sorted=[...(results[legIndex]??[])].sort((a,b)=>v==="cheapest"?priceValue(a)-priceValue(b):v==="fastest"?a.duration-b.duration:v==="direct"?a.transfers-b.transfers:(priceValue(a)/100+a.duration/15+a.transfers*25)-(priceValue(b)/100+b.duration/15+b.transfers*25));setResults(r=>r.map((x,i)=>i===legIndex?sorted:x));}}><option value="best">Best overall</option><option value="cheapest">Cheapest</option><option value="fastest">Fastest</option><option value="direct">Fewest transfers</option></select></label></div>
         {queries.length>1&&<div className="tabs">{queries.map((q,i)=><button className={legIndex===i?"active":""} key={i} onClick={()=>setLegIndex(i)}>Leg {i+1}: {byId[q.origin]?.name} → {byId[q.destination]?.name}</button>)}</div>}
         {busy?<div className="skeleton"/>:error?<div className="empty-state">{error}<button className="outline" onClick={()=>void runSearch()}>Retry</button></div>:
-          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>No matching routes</h3><p>Try fewer filters or another supported city. The demo network is limited.</p><button className="outline" onClick={()=>{setChosenModes([]);setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
+          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>No matching routes</h3><p>Try fewer filters or another supported city. Coverage depends on the available transport sources.</p><button className="outline" onClick={()=>{setChosenModes([]);setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
       </>}
       {view==="Trips"&&<><div className="page-title"><div className="eyebrow">YOUR WORKSPACE</div><h1>My trips</h1><p>Saved journeys, plans and recent searches.</p></div>
         <div className="section-row"><h2>Trip plans</h2><button className="primary" onClick={()=>setModal("plan")}><Plus size={17}/> New plan</button></div>
@@ -429,14 +439,15 @@ export default function TravelApp() {
       {view==="Admin"&&<><div className="page-title"><div className="eyebrow">ADMINISTRATION</div><h1>Operations dashboard</h1></div>
         {adminData?<><div className="admin-stats">{adminData.counts.map(c=><div className="panel" key={c.kind}><small>{c.kind}</small><h2>{c.count}</h2></div>)}</div>
           <div className="panel"><h2>Users</h2>{adminData.users.map(u=><div className="history-row" key={u.id}><span>{u.name} · {u.email} · {u.role}</span>{u.id!==user?.id&&<button className="outline" onClick={()=>{if(confirm("Change this user's role?"))void adminAction("admin/role",{id:u.id,role:u.role==="admin"?"user":"admin"});}}>{u.role==="admin"?"Make user":"Make admin"}</button>}</div>)}</div>
-          <div className="panel"><h2>Provider settings</h2><label className="check-row"><input type="checkbox" checked={!adminData.settings?.providers?.disabled?.includes("demo")} onChange={e=>void adminAction("admin/settings",{key:"providers",value:{disabled:e.target.checked?[]:["demo"]}})}/> Enable demo transport provider</label><p className="muted">Live providers require a contracted adapter.</p></div>
+          <div className="panel"><h2>Provider settings</h2>{[["demo","Illustrative demo network"],["tfl","Transport for London"],["flix","FlixBus India timetable"]].map(([id,label])=><label className="check-row" key={id}><input type="checkbox" checked={!adminData.settings?.providers?.disabled?.includes(id)} onChange={e=>{const disabled=adminData.settings?.providers?.disabled??[];void adminAction("admin/settings",{key:"providers",value:{disabled:e.target.checked?disabled.filter(x=>x!==id):[...new Set([...disabled,id])]}});}}/> {label}</label>)}<p className="muted">FlixBus requires a timetable import at build time.</p></div>
           <div className="panel"><h2>Site announcement</h2><form className="inline-form" onSubmit={e=>{e.preventDefault();const text=String(new FormData(e.currentTarget).get("announcement"));void adminAction("admin/settings",{key:"announcement",value:{text}});setConfig(c=>({...c,announcement:text}));}}><input name="announcement" maxLength={250} defaultValue={adminData.settings?.announcement?.text??""} placeholder="Announcement text"/><button className="primary">Save</button></form></div>
           <div className="panel"><h2>Review moderation</h2>{adminData.reviews.map(r=><div className="history-row" key={r.id}><span>{r.subject} · {r.status}</span>{r.status==="pending"&&["published","rejected"].map(status=><button className="outline" key={status} onClick={()=>void api("admin/moderate",{id:r.id,status}).then(()=>navigate("Admin")).catch(e=>notify(e.message))}>{status}</button>)}</div>)}</div>
           <div className="panel"><h2>Audit events</h2>{adminData.events.slice(0,30).map((e,i)=><p key={i}>{String(e.kind)} · {String(e.created_at)}</p>)}</div></>:<p>Loading admin data…</p>}</>}
     </main>}
-    <footer className="site-footer"><div className="container"><Logo/><span>Demo network · Verify all travel details with operators.</span><button className="text-btn" onClick={()=>setModal("feedback")}>Feedback</button></div></footer>
+    <footer className="site-footer"><div className="container"><Logo/><span>Verify all travel details with operators.</span><button className="text-btn" onClick={()=>setModal("feedback")}>Feedback</button></div></footer>
     {compare.length>0&&view!=="Compare"&&<button className="compare-float" onClick={()=>navigate("Compare")}><GitCompareArrows size={18}/> Compare ({compare.length}) <ArrowRight size={16}/></button>}
     {notice&&<div className="toast" role="status">{notice}</div>}
+    {modal==="tfl"&&<Modal title="London line status" onClose={()=>setModal(null)}><p className="muted">Powered by Transport for London.</p>{tflError?<p>{tflError}</p>:!tflLines?<p>Loading status…</p>:tflLines.map(l=><div className="history-row" key={l.id}><b>{l.name}</b><span>{l.status||"Unknown"}</span></div>)}</Modal>}
     {modal==="auth"&&<Modal title={authMode==="login"?"Sign in":"Create your account"} onClose={()=>{setModal(null);setError("");}}>
       {!config.database&&<div className="info-box"><Info size={18}/> Accounts require a configured PostgreSQL database. Guest browsing works now.</div>}
       <form className="form-stack" onSubmit={authenticate}>{authMode==="register"&&<label>Full name<input name="name" required minLength={2} maxLength={80}/></label>}

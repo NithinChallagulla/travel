@@ -1,6 +1,6 @@
 # Unified Travel
 
-A responsive multimodal discovery and trip-planning application. Search one sample network across flights, trains, buses, metro, ferries, taxis, cars, walking and cycling. Compare connected itineraries, inspect routes on a map, save journeys and plan trips.
+A responsive multimodal discovery and trip-planning application. Search connected transport options, including a clearly labelled illustrative network and supported operator feeds. Compare connected itineraries, inspect routes on a map, save journeys and plan trips.
 
 ## What works
 
@@ -15,9 +15,17 @@ A responsive multimodal discovery and trip-planning application. Search one samp
 
 ## Important data boundaries
 
-**All transport services, prices, schedules, availability and emissions in this repository are illustrative demo data.** They do not represent live inventory. The sample network covers a limited set of cities and connections. Operators are linked for independent verification. Return and multi-city searches show each leg separately.
+The demo network contains synthetic schedules, fares and emissions. Operator results are labelled separately. Transport for London (TfL) journey planning and London line status are connected to the public API. FlixBus India timetable import is available as an opt-in build integration. Neither source provides seat inventory or a bookable quote here. Return and multi-city searches show each leg separately.
 
-No real tickets are issued or payments collected. Connecting authorized transport APIs, verified quotes, booking lifecycle persistence and payment checkout UI is required before selling tickets. Payment webhook endpoints verify signatures and record delivery hashes only. They never mark a booking confirmed. No provider credentials are included.
+## Transport sources
+
+- **Transport for London** — London, King’s Cross, Victoria, Waterloo, Paddington, London Bridge and Heathrow searches use the [TfL Journey Planner API](https://api.tfl.gov.uk/swagger/docs/v1). London line status uses the same API. Fares, when supplied, are adult pay-as-you-go estimates in GBP. TfL attribution appears on results. The public endpoint worked without a key during testing. For higher usage, register with the [TfL API portal](https://api-portal.tfl.gov.uk/products) and set `TFL_APP_KEY` in Netlify’s server environment. Check TfL’s applicable terms and limits.
+- **FlixBus India** — The publisher’s [GTFS timetable](https://gtfs.gis.flix.tech/gtfs_generic_india.zip) can be imported after confirming permission for your use. It covers direct buses near supported Indian cities, including pickup and drop-off stops. It contains schedules only, without live prices, seats or disruption information. Search with a budget excludes these results because the fare is unknown. Distances are straight-line estimates. Set `FLIX_GTFS_ENABLED=true` in Netlify build environment variables and redeploy to download the current feed at build time. Rebuild periodically to refresh it. The feed is generated locally and is excluded from Git. To test a local copy, set `FLIX_GTFS_FILE` to its ZIP path and run `npm run feeds`, then `npm run dev`. Production builds run the importer automatically. The public URL alone does not establish an open license.
+- **Other sources** — [Delhi Open Transit Data](https://otd.delhi.gov.in/data/static/) publishes static transit datasets under its [terms](https://otd.delhi.gov.in/static/assets/terms-and-conditions.pdf). This source is not yet connected. Indian Railways feeds found in public catalogs are unofficial. Amadeus test access is limited and production access requires separate arrangements.
+
+Operator endpoints can be unavailable or lack coverage. Searches retain demo results and report provider failures when possible. Admins can disable individual sources. GBP-to-INR conversion used for sorting and budget filtering is a fixed approximation, not a live exchange rate.
+
+No real tickets are issued or payments collected. Authorized booking APIs, verified quotes, booking lifecycle persistence and payment checkout UI are required before selling tickets. Payment webhook endpoints verify signatures and record delivery hashes only. They never mark a booking confirmed. No provider credentials are included.
 
 The preferred Python/FastAPI and Redis/Celery stack is represented here by a single Next.js server API and PostgreSQL to support a straightforward Netlify deployment. Provider interfaces in `lib/providers.ts`, `lib/live.ts`, `lib/payments.ts` and `lib/assistant.ts` isolate integrations. Add a separate worker or service when live providers require durable jobs.
 
@@ -86,6 +94,6 @@ Tests cover multimodal routing, time zones, filters, fare totals, validation and
 
 Passwords use salted scrypt. Sessions use random tokens stored as hashes, secure HTTP-only cookies in production, same-origin mutation checks and database-backed authentication rate limits. OAuth uses state and PKCE. User input is validated and SQL is parameterized. Shared links contain the selected data in the URL fragment, so share them only with intended recipients. Trip sharing omits notes and expense entries.
 
-Use managed PostgreSQL backups with point-in-time recovery and test restores. Restrict database access and rotate secrets. Set retention and deletion policies for accounts, sessions, analytics, rate-limit rows and reviews before public launch. In-app reminders require the app to be open. Email verification, background push, account deletion, live service-status adapters and automated retention jobs remain deployment work.
+Use managed PostgreSQL backups with point-in-time recovery and test restores. Restrict database access and rotate secrets. Set retention and deletion policies for accounts, sessions, analytics, rate-limit rows and reviews before public launch. In-app reminders require the app to be open. Email verification, background push, account deletion, additional operator status adapters and automated retention jobs remain deployment work.
 
 Map tiles are requested from OpenStreetMap only when a route map is opened. Review its tile usage policy for production traffic. Destination photography is sourced from Unsplash and stored locally for fast loading. Image identifiers are recorded in `public/images/CREDITS.md`.

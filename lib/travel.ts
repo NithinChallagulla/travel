@@ -26,6 +26,12 @@ export const places:Place[] = [
   place("paris","Paris","France","City",48.8566,2.3522,"Europe/Paris"),
   place("cdg","Paris Charles de Gaulle","France","Airport",49.0097,2.5479,"Europe/Paris"),
   place("london","London","UK","City",51.5072,-0.1276,"Europe/London"),
+  place("london-kings-cross","King’s Cross Station","UK","Station",51.5308,-0.1238,"Europe/London"),
+  place("london-victoria","Victoria Station","UK","Station",51.4952,-0.1441,"Europe/London"),
+  place("london-waterloo","Waterloo Station","UK","Station",51.5031,-0.1132,"Europe/London"),
+  place("london-paddington","Paddington Station","UK","Station",51.5154,-0.1755,"Europe/London"),
+  place("london-bridge","London Bridge Station","UK","Station",51.5055,-0.0865,"Europe/London"),
+  place("heathrow","Heathrow Airport","UK","Airport",51.4700,-0.4543,"Europe/London"),
   place("rome","Rome","Italy","City",41.9028,12.4964,"Europe/Rome"),
 ];
 export const modes:Mode[] = ["Flight","Train","Bus","Metro","Ferry","Taxi","Car","Walk","Cycle"];
@@ -99,8 +105,11 @@ export function localDay(ms:number,zone:string) {
   const [y,m,d]=localParts(ms,zone);
   return `${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
 }
-export type Segment = Edge & { depart:number; arrive:number; km:number };
-export type Journey = { id:string; segments:Segment[]; cost:number; duration:number; wait:number; km:number; transfers:number; co2:number; depart:number; arrive:number; dataType:"demo" };
+export type Segment = Edge & { depart:number; arrive:number; km:number; fromPlace?:Place; toPlace?:Place };
+export type Journey = { id:string; segments:Segment[]; cost:number; duration:number; wait:number; km:number; transfers:number; co2:number; depart:number; arrive:number; dataType:"demo"|"operator"; source?:"tfl"|"flix"; nativeFare?:{amount:number;currency:"GBP"}; priceKnown?:boolean };
+export function segmentPlace(s:Segment,side:"from"|"to"):Place {
+  return (side==="from"?s.fromPlace:s.toPlace)??byId[s[side]];
+}
 export type Search = {origin:string; destination:string; date:string; maxTransfers?:number; budget?:number; maxDuration?:number; modes?:Mode[]; sort?:"best"|"cheapest"|"fastest"|"direct"; passengers?:number; departAfter?:number; arriveBefore?:number};
 export function searchJourneys(q:Search, services:Edge[]=edges):Journey[] {
   if(!byId[q.origin]||!byId[q.destination]||q.origin===q.destination) return [];
