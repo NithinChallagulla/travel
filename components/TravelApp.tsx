@@ -2,20 +2,19 @@
 import {useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from "react";
 import dynamic from "next/dynamic";
 import {ArrowRight,ArrowRightLeft,ArrowLeft,ArrowUpRight,Plane,TrainFront,BusFront,Ship,Car,Footprints,Bike,TramFront,Compass,MapPin,CalendarDays,Users,SlidersHorizontal,Search,ChevronDown,ChevronRight,Bookmark,GitCompareArrows,Map as MapIcon,Menu,X,Sun,Moon,Globe,Clock3,Route,Wallet,Check,Plus,Trash2,Sparkles,MessageCircle,UserRound,ShieldCheck,Heart,Star,Navigation,LocateFixed,Luggage,ClipboardList,LayoutDashboard,LogOut,Settings2,ExternalLink,CalendarPlus,Info,Leaf,Send,RefreshCw,Printer,Share2,Minus,Ticket,Mountain,MapPinned} from "lucide-react";
-import {places,byId,modes,edges,segmentPlace,type Place,type Mode,type Journey,type Search as SearchQuery} from "@/lib/travel";
+import {byId,segmentPlace,type Place,type Mode,type Journey,type Search as SearchQuery} from "@/lib/travel";
 import {emptyState,stateSchema,journeySchema,type TravelState} from "@/lib/state";
-import {operatorLinks} from "@/lib/links";
 const RouteMap=dynamic(()=>import("./RouteMap"),{ssr:false,loading:()=> <div className="map-loading">Loading map…</div>});
 type View="Discover"|"Results"|"Trips"|"Compare"|"Assistant"|"Community"|"Account"|"Admin"|"Guide";
 type User={id:string;name:string;email:string;role:"user"|"admin"};
-type Config={database:boolean;google:boolean;github:boolean;demo:boolean;tbo?:boolean;announcement?:string;mail?:boolean};
+type Config={database:boolean;google:boolean;github:boolean;tbo?:boolean;announcement?:string;mail?:boolean};
 type TripType="One way"|"Return"|"Multi-city";
 type Leg={origin:string;destination:string;date:string};
 const icons:Record<Mode,typeof Plane>={Flight:Plane,Train:TrainFront,Bus:BusFront,Metro:TramFront,Ferry:Ship,Taxi:Car,Car:Car,Walk:Footprints,Cycle:Bike};
 const initialDate=()=>new Date(Date.now()+86400000).toISOString().slice(0,10);
 const shiftDate=(date:string,n:number)=>new Date(Date.parse(date+"T12:00:00Z")+n*86400000).toISOString().slice(0,10);
 const minutes=(time:string)=>time?Number(time.slice(0,2))*60+Number(time.slice(3,5)):undefined;
-const initialLeg=():Leg=>({origin:"vijayawada",destination:"new-delhi",date:initialDate()});
+const initialLeg=():Leg=>({origin:"",destination:"",date:initialDate()});
 const destinations=[
   {id:"goa",image:"goa",label:"Goa",tag:"Coastal escape"},
   {id:"agra",image:"india",label:"Agra",tag:"Heritage & culture"},
@@ -44,7 +43,7 @@ function calendarJourney(j:Journey) {
   const a=segmentPlace(j.segments[0],"from").name,b=segmentPlace(j.segments.at(-1)!,"to").name;
   downloadFile("journey.ics",["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Unified Travel//EN","BEGIN:VEVENT",
     "UID:"+encodeURIComponent(j.id)+"@unifiedtravel","DTSTAMP:"+icalTime(Date.now()),"DTSTART:"+icalTime(j.depart),
-    "DTEND:"+icalTime(j.arrive),"SUMMARY:"+icalText((j.dataType==="demo"?"Demo journey: ":"Journey: ")+a+" to "+b),
+    "DTEND:"+icalTime(j.arrive),"SUMMARY:"+icalText("Journey: "+a+" to "+b),
     "DESCRIPTION:"+icalText("Confirm times and fares with the operator before travel."),
     "END:VEVENT","END:VCALENDAR"].join("\r\n"),"text/calendar");
 }
@@ -64,33 +63,38 @@ function Modal({title,onClose,children,wide=false}:{title:string;onClose:()=>voi
     <div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Close"><X size={20}/></button></div>{children}
   </dialog>;
 }
-function PlaceField({label,value,onChange}:{label:string;value:string;onChange:(id:string)=>void}) {
+function PlaceField({label,value,kind,onChange}:{label:string;value:string;kind:"bus"|"flight";onChange:(id:string)=>void}) {
   const [text,setText]=useState(byId[value]?.name??"");
-  const [open,setOpen]=useState(false),[index,setIndex]=useState(0);
+  const [open,setOpen]=useState(false),[index,setIndex]=useState(0),[matches,setMatches]=useState<Place[]>([]);
+  const [loading,setLoading]=useState(false);
   const id=label.toLowerCase().replaceAll(" ","-");
-  const matches=places.filter(p=>(p.name+" "+p.country+" "+p.id).toLowerCase().includes(text.toLowerCase())).slice(0,7);
   useEffect(()=>{if(value)setText(byId[value]?.name??"");},[value]);
-  function choose(id:string){onChange(id);setText(byId[id].name);setOpen(false);}
-  async function locate(){
-    if(!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(pos=>{
-      const {latitude,longitude}=pos.coords;
-      const near=[...places].sort((a,b)=>Math.hypot(a.lat-latitude,a.lng-longitude)-Math.hypot(b.lat-latitude,b.lng-longitude))[0];
-      choose(near.id);
-    },()=>{setOpen(true);},{timeout:8000});
-  }
+  useEffect(()=>{
+    if(!open||text.trim().length<2){setMatches([]);setLoading(false);return;}
+    const controller=new AbortController();
+    setLoading(true);
+    const timer=setTimeout(()=>{
+      fetch("/api/locations?kind="+kind+"&q="+encodeURIComponent(text),{signal:controller.signal})
+        .then(r=>r.json()).then((r:{places:Place[]})=>{if(controller.signal.aborted)return;
+          const list=Array.isArray(r.places)?r.places:[];for(const p of list)byId[p.id]=p;
+          setMatches(list);setIndex(0);}).catch(()=>{if(!controller.signal.aborted)setMatches([]);})
+        .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    },250);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[text,kind,open]);
+  function choose(p:Place){byId[p.id]=p;onChange(p.id);setText(p.name);setOpen(false);}
   return <div className="place-field"><label htmlFor={id}>{label}</label>
-    <div className="field-input"><MapPin size={19}/><input id={id} role="combobox" aria-expanded={open} aria-controls={id+"-list"} aria-autocomplete="list" value={text} placeholder="City, airport or station"
-      onFocus={e=>{e.currentTarget.select();setOpen(true);setIndex(0);}} onBlur={()=>setTimeout(()=>setOpen(false),150)}
-      onChange={e=>{setText(e.target.value);if(value)onChange("");setOpen(true);setIndex(0);}}
-      onKeyDown={e=>{if(e.key==="Escape")setOpen(false);if(e.key==="ArrowDown"){e.preventDefault();setIndex(i=>Math.min(i+1,matches.length-1));}
+    <div className="field-input"><MapPin size={19}/><input id={id} role="combobox" aria-expanded={open} aria-controls={id+"-list"} aria-autocomplete="list" value={text}
+      placeholder={kind==="flight"?"Airport, city or IATA code":"Search Indian bus city"}
+      onFocus={e=>{e.currentTarget.select();setOpen(true);}} onBlur={()=>setTimeout(()=>setOpen(false),150)}
+      onChange={e=>{setText(e.target.value);if(value)onChange("");setOpen(true);}}
+      onKeyDown={e=>{if(e.key==="Escape")setOpen(false);if(e.key==="ArrowDown"){e.preventDefault();setIndex(i=>Math.min(i+1,Math.max(0,matches.length-1)));}
         if(e.key==="ArrowUp"){e.preventDefault();setIndex(i=>Math.max(0,i-1));}
-        if(e.key==="Enter"&&open&&matches[index]){e.preventDefault();choose(matches[index].id);}}}/>
-      {label==="Origin"&&<button type="button" className="locate" onClick={locate} title="Use nearest supported place" aria-label="Use my location"><LocateFixed size={16}/></button>}
+        if(e.key==="Enter"&&open&&matches[index]){e.preventDefault();choose(matches[index]);}}}/>
     </div>
     {open&&<div className="suggestions" id={id+"-list"} role="listbox">
-      {matches.length?matches.map((p,i)=><button key={p.id} type="button" role="option" aria-selected={index===i} className={index===i?"selected":""} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(p.id)}>
-        <MapPin size={16}/><span><b>{p.name}</b><small>{p.kind} · {p.country}</small></span></button>):<p>No supported places found.</p>}
+      {loading?<p>Searching locations…</p>:matches.length?matches.map((p,i)=><button key={p.id} type="button" role="option" aria-selected={index===i} className={index===i?"selected":""} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(p)}>
+        <MapPin size={16}/><span><b>{p.name}</b><small>{p.country}</small></span></button>):<p>{text.length<2?"Enter at least two characters.":kind==="bus"?"No matching Indian place.":"No matching airport."}</p>}
     </div>}
   </div>;
 }
@@ -98,15 +102,16 @@ function ModeIcon({mode,size=17}:{mode:Mode;size?:number}){const Icon=icons[mode
 export default function TravelApp() {
   const [view,setView]=useState<View>("Discover"),[theme,setTheme]=useState<"light"|"dark">("light");
   const [state,setState]=useState<TravelState>(emptyState),[user,setUser]=useState<User|null>(null);
-  const [config,setConfig]=useState<Config>({database:false,google:false,github:false,demo:false});
+  const [config,setConfig]=useState<Config>({database:false,google:false,github:false});
   const [ready,setReady]=useState(false),[modal,setModal]=useState<"auth"|"filters"|"map"|"plan"|"traveler"|"review"|"feedback"|"resetRequest"|"resetComplete"|"tfl"|null>(null);
   const [tflLines,setTflLines]=useState<{id:string;name:string;status:string}[]|null>(null);
   const [tflError,setTflError]=useState("");
   const [resetToken,setResetToken]=useState("");
   const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[authMode,setAuthMode]=useState<"login"|"register">("login");
-  const [type,setType]=useState<TripType>("One way"),[legs,setLegs]=useState<Leg[]>([{origin:"vijayawada",destination:"new-delhi",date:""}]),[returnDate,setReturnDate]=useState("");
+  const [type,setType]=useState<TripType>("One way"),[legs,setLegs]=useState<Leg[]>([{origin:"",destination:"",date:""}]),[returnDate,setReturnDate]=useState("");
   const [passengers,setPassengers]=useState(1),[maxTransfers,setMaxTransfers]=useState(2),[budget,setBudget]=useState(""),[duration,setDuration]=useState("");
-  const [chosenModes,setChosenModes]=useState<Mode[]>([]),[sort,setSort]=useState<"best"|"cheapest"|"fastest"|"direct">("best");
+  const [searchMode,setSearchMode]=useState<"bus"|"flight">("bus");
+  const [sort,setSort]=useState<"best"|"cheapest"|"fastest"|"direct">("best");
   const [flexible,setFlexible]=useState(false),[earliest,setEarliest]=useState(""),[latest,setLatest]=useState("");
   const [results,setResults]=useState<Journey[][]>([]),[queries,setQueries]=useState<SearchQuery[]>([]),[legIndex,setLegIndex]=useState(0);
   const [compare,setCompare]=useState<Journey[]>([]),[mapJourney,setMapJourney]=useState<Journey|null>(null),[expanded,setExpanded]=useState("");
@@ -150,11 +155,23 @@ export default function TravelApp() {
     }
     if(hash) try {
       const list=journeySchema.array().max(4).parse(JSON.parse(decodeURIComponent(hash)));
-      if(list.every(j=>j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to")))) {setCompare(list);setView("Compare");}
+      if(list.every(j=>j.dataType==="operator"&&j.source==="tbo"&&j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to")))) {setCompare(list);setView("Compare");}
     } catch {notify("This comparison link is invalid.");}
   // Initial bootstrap only.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[]);
+  const [,refreshLocations]=useState(0);
+  useEffect(()=>{
+    if(!ready)return;
+    const ids=[...new Set([...state.history.flatMap(q=>[q.origin,q.destination]),...state.favorites.flatMap(k=>k.split("|"))])]
+      .filter(id=>/^(airport:[A-Z]{3}|bus:\d+|geo:[A-Za-z0-9_-]{1,160})$/.test(id)&&!byId[id]);
+    if(!ids.length)return;
+    let cancelled=false;
+    void Promise.all(Array.from({length:Math.ceil(ids.length/20)},(_,i)=>
+      api<{places:Place[]}>("locations?ids="+encodeURIComponent(ids.slice(i*20,i*20+20).join(",")))))
+      .then(groups=>{if(cancelled)return;for(const p of groups.flatMap(g=>g.places))byId[p.id]=p;refreshLocations(n=>n+1);}).catch(()=>{});
+    return ()=>{cancelled=true;};
+  },[ready,state.history,state.favorites]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("ut-theme",theme);},[theme]);
   useEffect(()=>{
     if(!ready)return;
@@ -162,7 +179,7 @@ export default function TravelApp() {
     if(!shared)return;
     try {
       const imported=stateSchema.parse(JSON.parse(shared));
-      if(imported.plans.length!==1||!imported.saved.every(j=>j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to"))))throw Error();
+      if(imported.plans.length!==1||!imported.saved.every(j=>j.dataType==="operator"&&j.source==="tbo"&&j.segments.every(s=>segmentPlace(s,"from")&&segmentPlace(s,"to"))))throw Error();
       if(confirm("Import this shared trip plan?")) {
         setState(s=>({...s,plans:[{...imported.plans[0],id:crypto.randomUUID()},...s.plans].slice(0,50),
           saved:[...new Map([...imported.saved,...s.saved].map(j=>[j.id,j])).values()].slice(0,100)}));
@@ -209,14 +226,13 @@ export default function TravelApp() {
   }
   function updateState(fn:(s:TravelState)=>TravelState){setState(fn);}
   function setLeg(index:number,field:keyof Leg,value:string){setLegs(old=>old.map((l,i)=>i===index?{...l,[field]:value}:l));}
-  function toggleMode(mode:Mode){setChosenModes(old=>old.includes(mode)?old.filter(m=>m!==mode):[...old,mode]);}
   async function runSearch(e?:FormEvent,override?:Leg[]) {
     e?.preventDefault();
     const current=override??legs;
     let list:Leg[]=type==="Return"?[current[0],{origin:current[0].destination,destination:current[0].origin,date:returnDate}]:type==="Multi-city"?current:[current[0]];
     if(list.some(l=>!byId[l.origin]||!byId[l.destination]||l.origin===l.destination||!l.date)) {notify("Choose different supported places and a date.");return;}
     if(list.some((l,i)=>i>0&&l.date<list[i-1].date)) {notify("Journey dates must be in order.");return;}
-    const qs:SearchQuery[]=list.map(l=>({...l,maxTransfers,passengers,sort,modes:chosenModes.length?chosenModes:undefined,budget:budget?Number(budget):undefined,maxDuration:duration?Number(duration)*60:undefined,departAfter:minutes(earliest),arriveBefore:minutes(latest)}));
+    const qs:SearchQuery[]=list.map(l=>({...l,maxTransfers,passengers,sort,modes:[searchMode==="bus"?"Bus":"Flight"],budget:budget?Number(budget):undefined,maxDuration:duration?Number(duration)*60:undefined,departAfter:minutes(earliest),arriveBefore:minutes(latest)}));
     setBusy(true);setError("");setView("Results");setLegIndex(0);window.scrollTo(0,0);
     try {
       const data=await Promise.all(qs.map(async q=>{
@@ -300,7 +316,7 @@ export default function TravelApp() {
       case "Distance":return j.km+" km";
       case "CO₂ estimate":return j.dataType==="operator"?"Unavailable":j.co2+" kg";
       case "Provider":return j.segments.map(s=>s.provider).join(", ");
-      case "Availability":return j.dataType==="demo"?"Unverified demo":"Check operator";
+      case "Availability":return "Check current supplier availability";
       default:return "Check operator";
     }
   }
@@ -311,40 +327,40 @@ export default function TravelApp() {
   }
   function showMap(j:Journey){return <button className="text-btn" onClick={()=>openMap(j)}><MapIcon size={16}/> Route map</button>;}
   function JourneyCard({j}:{j:Journey}) {
+    if(j.dataType!=="operator"||j.source!=="tbo")return null;
     const first=j.segments[0],last=j.segments.at(-1)!;
     const saved=state.saved.some(x=>x.id===j.id), selected=compare.some(x=>x.id===j.id);
     return <article className="journey-card">
-      <div className="journey-top"><div className="mode-chips">{j.segments.map((s,i)=><span key={i}><ModeIcon mode={s.mode}/>{s.mode}</span>)}</div><span className="demo-tag">{j.dataType==="demo"?"Demo estimate":j.source==="flix"?"FlixBus timetable":j.source==="tbo"?"TBO live search":"TfL journey estimate"}</span></div>
+      <div className="journey-top"><div className="mode-chips">{j.segments.map((s,i)=><span key={i}><ModeIcon mode={s.mode}/>{s.mode}</span>)}</div><span className="source-tag">TBO live search</span></div>
       <div className="journey-main"><div className="time-block"><strong>{time(j.depart,segmentPlace(first,"from"))}</strong><small>{segmentPlace(first,"from").name} · {day(j.depart,segmentPlace(first,"from"))}</small></div>
         <div className="timeline"><span>{elapsed(j.duration)}</span><div className="timeline-line"/><small>{j.transfers?j.transfers+" transfer"+(j.transfers>1?"s":""):"Direct"}</small></div>
         <div className="time-block"><strong>{time(j.arrive,segmentPlace(last,"to"))}</strong><small>{segmentPlace(last,"to").name} · {day(j.arrive,segmentPlace(last,"to"))}</small></div>
-        <div className="price"><strong>{journeyMoney(j)}</strong><small>{j.dataType==="operator"?(j.source==="flix"?"Schedule only":j.source==="tbo"?"Supplier fare":"Adult PAYG estimate"):"Estimated total"}</small></div></div>
+        <div className="price"><strong>{journeyMoney(j)}</strong><small>Supplier fare</small></div></div>
       <div className="card-actions"><button className="text-btn" onClick={()=>{setExpanded(expanded===j.id?"":j.id);updateState(s=>({...s,recent:[j,...s.recent.filter(x=>x.id!==j.id)].slice(0,30)}));}}><ChevronDown size={16}/> {expanded===j.id?"Hide details":"Segment details"}</button>
         {showMap(j)}<span className="spacer"/><button className={"outline "+(selected?"chosen":"")} onClick={()=>toggleCompare(j)}><GitCompareArrows size={16}/>{selected?"Selected":"Compare"}</button>
         <button className={"outline "+(saved?"chosen":"")} onClick={()=>toggleSave(j)}><Bookmark size={16} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save"}</button></div>
       {expanded===j.id&&<div className="segments">{j.segments.map((s,i)=><div className="segment" key={i}><span className="segment-icon"><ModeIcon mode={s.mode}/></span>
         <div><b>{segmentPlace(s,"from").name} → {segmentPlace(s,"to").name}</b><small>{s.mode} · {time(s.depart,segmentPlace(s,"from"))}–{time(s.arrive,segmentPlace(s,"to"))} · {s.minutes} min · {s.km} km{j.dataType==="operator"?" straight-line":""}</small></div>
-        {(j.source!=="tbo"&&(j.dataType==="operator"||operatorLinks[s.mode]))&&<a href={j.dataType==="operator"?(j.source==="flix"?"https://www.flixbus.in/":"https://tfl.gov.uk/"):operatorLinks[s.mode]} target="_blank" rel="noreferrer">Operator site <ArrowUpRight size={14}/></a>}</div>)}
-        {j.source==="tbo"&&j.liveDetails&&<div><p>{j.liveDetails.description}{j.liveDetails.seats!==undefined?" · "+j.liveDetails.seats+" seats reported":""}</p>{j.liveDetails.boarding?.length? <p>Boarding points: {j.liveDetails.boarding.join(", ")}</p>:null}{j.liveDetails.dropping?.length? <p>Dropping points: {j.liveDetails.dropping.join(", ")}</p>:null}<p className="muted">Supplier search result. Availability and price can change. Booking is not enabled.</p></div>}
-        <p className="muted">Transfer wait {elapsed(j.wait)} · {j.dataType==="demo"?"Approx. "+j.co2+" kg CO₂. ":""}Check schedules, accessibility, baggage and fares with the operator.</p>
-        {j.dataType==="operator"&&j.source==="flix"&&<p><a href="https://www.flixbus.in/" target="_blank" rel="noreferrer">FlixBus India published timetable · Straight-line distance</a></p>}
-        {j.dataType==="operator"&&j.source!=="flix"&&j.source!=="tbo"&&<p><a href="https://tfl.gov.uk/" target="_blank" rel="noreferrer">Powered by Transport for London Journey Planner API</a></p>}
+        </div>)}
+        {j.liveDetails&&<div><p>{j.liveDetails.description}{j.liveDetails.seats!==undefined?" · "+j.liveDetails.seats+" seats reported":""}</p>{j.liveDetails.boarding?.length? <p>Boarding points · {j.liveDetails.boarding.join(", ")}</p>:null}{j.liveDetails.dropping?.length? <p>Dropping points · {j.liveDetails.dropping.join(", ")}</p>:null}<p className="muted">Supplier search result. Availability and price can change. Booking is not enabled.</p></div>}
+        <p className="muted">Transfer wait {elapsed(j.wait)} · Check schedules, accessibility, baggage and fares with the operator.</p>
         <button className="text-btn" onClick={()=>calendarJourney(j)}><CalendarPlus size={16}/> Add itinerary to calendar</button></div>}
     </article>;
   }
   const searchBox=<form className="search-panel" onSubmit={runSearch}>
+    <div className="trip-types" role="group" aria-label="Transport type">{(["bus","flight"] as const).map(m=><button type="button" key={m} className={searchMode===m?"active":""} onClick={()=>{if(m!==searchMode){setSearchMode(m);setLegs([initialLeg()]);setType("One way");}}}>{m==="bus"?"Buses":"Flights"}</button>)}<button type="button" disabled title="Approved IRCTC access required">Trains · unavailable</button></div>
     <div className="trip-types" role="group" aria-label="Journey type">{(["One way","Return","Multi-city"] as TripType[]).map(t=><button type="button" className={type===t?"active":""} key={t} onClick={()=>{setType(t);if(t!=="Multi-city")setLegs(l=>[l[0]]);}}>{t}</button>)}</div>
     {legs.slice(0,type==="Multi-city"?4:1).map((leg,i)=><div className="search-fields" key={i}>
-      <PlaceField label={i?"Origin "+(i+1):"Origin"} value={leg.origin} onChange={v=>setLeg(i,"origin",v)}/>
+      <PlaceField key={searchMode+"-origin-"+i} kind={searchMode} label={i?"Origin "+(i+1):"Origin"} value={leg.origin} onChange={v=>setLeg(i,"origin",v)}/>
       <button className="swap" type="button" aria-label="Swap origin and destination" onClick={()=>setLegs(ls=>ls.map((l,n)=>n===i?{...l,origin:l.destination,destination:l.origin}:l))}><ArrowRightLeft size={17}/></button>
-      <PlaceField label={i?"Destination "+(i+1):"Destination"} value={leg.destination} onChange={v=>setLeg(i,"destination",v)}/>
+      <PlaceField key={searchMode+"-destination-"+i} kind={searchMode} label={i?"Destination "+(i+1):"Destination"} value={leg.destination} onChange={v=>setLeg(i,"destination",v)}/>
       <div className="date-field"><label htmlFor={"date"+i}>Departure</label><div className="field-input"><CalendarDays size={19}/><input id={"date"+i} type="date" value={leg.date} onChange={e=>setLeg(i,"date",e.target.value)} required/></div></div>
       {type==="Return"&&<div className="date-field"><label htmlFor="return-date">Return</label><div className="field-input"><CalendarDays size={19}/><input id="return-date" type="date" value={returnDate} min={leg.date} onChange={e=>setReturnDate(e.target.value)} required/></div></div>}
       {type==="Multi-city"&&i>0&&<button type="button" className="icon-btn" onClick={()=>setLegs(l=>l.filter((_,n)=>n!==i))} aria-label="Remove leg"><Trash2 size={17}/></button>}
     </div>)}
     <div className="search-bottom"><div className="search-options">
       <label className="inline-select"><Users size={17}/><select aria-label="Travellers" value={passengers} onChange={e=>setPassengers(+e.target.value)}>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>{i+1} traveller{i?"s":""}</option>)}</select></label>
-      <button type="button" className="subtle" onClick={()=>setModal("filters")}><SlidersHorizontal size={16}/> Filters {chosenModes.length>0&&"· "+chosenModes.length}</button>
+      <button type="button" className="subtle" onClick={()=>setModal("filters")}><SlidersHorizontal size={16}/> Filters </button>
       {type==="Multi-city"&&legs.length<4&&<button type="button" className="subtle" onClick={()=>setLegs(l=>[...l,{origin:l.at(-1)!.destination,destination:"",date:l.at(-1)!.date}])}><Plus size={16}/> Add leg</button>}
     </div><button className="primary search-btn" disabled={busy}><Search size={19}/>{busy?"Searching…":"Search journeys"}<ArrowRight size={18}/></button></div>
   </form>;
@@ -365,19 +381,21 @@ export default function TravelApp() {
         {config.announcement&&<div className="info-box"><Info size={18}/>{config.announcement}</div>}
         <div className="section-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> EXPLORE</div><h2>Popular destinations</h2><p>Start with a place and discover the ways to get there.</p></div></div>
         <div className="destination-grid">{destinations.map(d=><button className="destination-card" key={d.id} style={{backgroundImage:`linear-gradient(0deg,rgba(12,34,40,.83),transparent 72%),url(/images/${d.image}.webp)`}} onClick={()=>{
-          const leg={...legs[0],destination:d.id,origin:legs[0].origin===d.id?"vijayawada":legs[0].origin};setLegs([leg]);setType("One way");setLegIndex(0);
-          navigate("Discover");notify("Destination selected. Search to explore routes.");window.scrollTo({top:320,behavior:"smooth"});
+          const codes:Record<string,string>={goa:"GOI",agra:"AGR",paris:"CDG",dubai:"DXB",singapore:"SIN"};
+          setSearchMode("flight");setLegs([initialLeg()]);setType("One way");setLegIndex(0);
+          void api<{places:Place[]}>("locations?ids="+encodeURIComponent("airport:"+codes[d.id])).then(r=>{for(const p of r.places)byId[p.id]=p;setLegs([{...initialLeg(),destination:r.places[0]?.id??""}]);});
+          navigate("Discover");notify("Select an origin airport to search flights.");window.scrollTo({top:320,behavior:"smooth"});
         }}><span>{d.tag}</span><strong>{d.label}</strong><ArrowUpRight size={18}/></button>)}</div>
         <div className="mode-banner"><div><div className="eyebrow">ONE SEARCH, MANY MODES</div><h2>Travel your way</h2><p>Compare direct and connected routes together.</p></div>
-          <div className="mode-icons">{modes.map(m=><button key={m} onClick={()=>{setChosenModes([m]);setModal("filters");}}><ModeIcon mode={m} size={21}/><small>{m}</small></button>)}</div></div>
+          <div className="mode-icons">{(["Bus","Flight"] as Mode[]).map(m=><button key={m} onClick={()=>{setSearchMode(m==="Bus"?"bus":"flight");setLegs([initialLeg()]);setType("One way");window.scrollTo({top:200,behavior:"smooth"});}}><ModeIcon mode={m} size={21}/><small>{m}</small></button>)}</div></div>
         <div className="section-row"><h2>Destination guides</h2></div><div className="toolbar">{destinations.map(d=><button className="outline" key={d.id} onClick={()=>openGuide(d.id)}><MapPinned size={16}/>{d.label}</button>)}</div>
       </main>
     </>:<main className="container inner-page">
       {view==="Guide"&&<><button className="text-btn" onClick={()=>navigate("Discover")}><ArrowLeft size={16}/> Discover</button>
         <div className="guide-cover" style={{backgroundImage:`linear-gradient(0deg,rgba(12,34,40,.8),transparent),url(/images/${destinations.find(d=>d.id===guideId)?.image}.webp)`}}><div className="eyebrow light">DESTINATION GUIDE</div><h1>{byId[guideId].name}</h1><p>{byId[guideId].country}</p></div>
         <div className="panel"><h2>Things to explore</h2><ul>{guideNotes[guideId]?.attractions.map(a=><li key={a}>{a}</li>)}</ul><p>{guideNotes[guideId]?.tip}</p>
-          <h3>Local connections</h3><p>{[...new Set(edges.filter(e=>e.from===guideId).map(e=>e.mode))].join(" · ")||"No demo connections"}</p>
-          <button className="primary" onClick={()=>{setType("One way");setLegs([{origin:guideId==="vijayawada"?"new-delhi":"vijayawada",destination:guideId,date:initialDate()}]);navigate("Discover");}}>Plan a journey</button></div>
+          <h3>Local connections</h3><p>Search for available services by selecting a bus city or flight airport.</p>
+          <button className="primary" onClick={()=>{setType("One way");setSearchMode("flight");setLegs([initialLeg()]);navigate("Discover");}}>Plan a journey</button></div>
         <div className="panel"><h2>Weather</h2>{weather===undefined?<button className="outline" onClick={()=>void loadWeather()}>Check current weather</button>:weather?<p>{weather.temperature}°C · Wind {weather.wind} km/h · {weather.time} · {weather.source}</p>:<p>Weather integration is not configured or is unavailable.</p>}</div>
         <div className="panel"><h2>Travel essentials</h2><p>Verify entry requirements with the destination's official immigration authority before booking.</p>
           <a href={`https://www.openstreetmap.org/?mlat=${byId[guideId].lat}&mlon=${byId[guideId].lng}#map=12/${byId[guideId].lat}/${byId[guideId].lng}`} target="_blank" rel="noreferrer">Explore on OpenStreetMap ↗</a></div>
@@ -390,7 +408,7 @@ export default function TravelApp() {
           <label className="sort-label">Sort by <select value={sort} onChange={e=>{const v=e.target.value as typeof sort;setSort(v);const sorted=[...(results[legIndex]??[])].sort((a,b)=>v==="cheapest"?priceValue(a)-priceValue(b):v==="fastest"?a.duration-b.duration:v==="direct"?a.transfers-b.transfers:(priceValue(a)/100+a.duration/15+a.transfers*25)-(priceValue(b)/100+b.duration/15+b.transfers*25));setResults(r=>r.map((x,i)=>i===legIndex?sorted:x));}}><option value="best">Best overall</option><option value="cheapest">Cheapest</option><option value="fastest">Fastest</option><option value="direct">Fewest transfers</option></select></label></div>
         {queries.length>1&&<div className="tabs">{queries.map((q,i)=><button className={legIndex===i?"active":""} key={i} onClick={()=>setLegIndex(i)}>Leg {i+1}: {byId[q.origin]?.name} → {byId[q.destination]?.name}</button>)}</div>}
         {busy?<div className="skeleton"/>:error?<div className="empty-state">{error}<button className="outline" onClick={()=>void runSearch()}>Retry</button></div>:
-          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>No matching routes</h3><p>Try fewer filters or another supported city. Live Indian rail availability requires an approved IRCTC connection. Bus and flight coverage depends on the configured supplier.</p><button className="outline" onClick={()=>{setChosenModes([]);setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
+          results[legIndex]?.length?results[legIndex].map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state"><Route size={30}/><h3>No matching routes</h3><p>Try fewer filters or another supported city. Live Indian rail availability requires an approved IRCTC connection. Bus and flight coverage depends on the configured supplier.</p><button className="outline" onClick={()=>{setBudget("");setDuration("");setMaxTransfers(3);setModal("filters");}}>Adjust filters</button></div>}
       </>}
       {view==="Trips"&&<><div className="page-title"><div className="eyebrow">YOUR WORKSPACE</div><h1>My trips</h1><p>Saved journeys, plans and recent searches.</p></div>
         <div className="section-row"><h2>Trip plans</h2><button className="primary" onClick={()=>setModal("plan")}><Plus size={17}/> New plan</button></div>
@@ -400,12 +418,12 @@ export default function TravelApp() {
             <h4>Expenses</h4>{p.expenses.map((x,i)=><p key={i}>{x.text} · {money(x.amount)}</p>)}
             <form className="inline-form" onSubmit={e=>{e.preventDefault();const f=e.currentTarget,v=new FormData(f);updateState(s=>({...s,plans:s.plans.map(x=>x.id===p.id?{...x,expenses:[...x.expenses,{text:String(v.get("text")),amount:Number(v.get("amount"))}]}:x)}));f.reset();}}><input name="text" placeholder="Expense" required/><input name="amount" type="number" min="0" step=".01" placeholder="INR amount" required/><button className="outline">Add</button></form>
             <label>Notes<textarea value={p.notes} maxLength={5000} onChange={e=>updateState(s=>({...s,plans:s.plans.map(x=>x.id===p.id?{...x,notes:e.target.value}:x)}))}/></label>
-            <h4>Linked journeys</h4>{state.saved.map(j=><label className="check-row" key={j.id}><input type="checkbox" checked={p.journeyIds.includes(j.id)} onChange={()=>updateState(s=>({...s,plans:s.plans.map(x=>x.id===p.id?{...x,journeyIds:x.journeyIds.includes(j.id)?x.journeyIds.filter(id=>id!==j.id):[...x.journeyIds,j.id]}:x)}))}/>{routeLabel(j)}</label>)}
+            <h4>Linked journeys</h4>{state.saved.filter(j=>j.dataType==="operator"&&j.source==="tbo").map(j=><label className="check-row" key={j.id}><input type="checkbox" checked={p.journeyIds.includes(j.id)} onChange={()=>updateState(s=>({...s,plans:s.plans.map(x=>x.id===p.id?{...x,journeyIds:x.journeyIds.includes(j.id)?x.journeyIds.filter(id=>id!==j.id):[...x.journeyIds,j.id]}:x)}))}/>{routeLabel(j)}</label>)}
             <div className="toolbar"><button className="outline" onClick={()=>sharePlan(p)}><Share2 size={16}/> Share plan</button><button className="danger" onClick={()=>{updateState(s=>({...s,plans:s.plans.filter(x=>x.id!==p.id)}));setPlanId("");}}>Delete plan</button></div></div>}</div>):<div className="empty-state">Create a plan to organize your budget and packing list.</div>}
-        <div className="section-row"><h2>Saved journeys</h2></div>{state.saved.length?state.saved.map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state">Save a journey from search results to see it here.</div>}
-        <h2>Recent searches</h2><div className="panel">{state.history.slice(0,10).map((q,i)=><button className="history-row" key={i} onClick={()=>{setType("One way");setLegs([{origin:q.origin,destination:q.destination,date:q.date}]);navigate("Discover");notify("Search restored.");}}>{byId[q.origin]?.name} → {byId[q.destination]?.name}<small>{q.date}</small></button>)}{!state.history.length&&<p>No searches yet.</p>}</div>
-        <h2>Favorite routes</h2><div className="panel">{state.favorites.map(key=>{const [a,b]=key.split("|");return <div className="history-row" key={key}><button className="text-btn" onClick={()=>{if(byId[a]&&byId[b]){setType("One way");setLegs([{origin:a,destination:b,date:initialDate()}]);navigate("Discover");}}}>{byId[a]?.name} → {byId[b]?.name}</button><button className="icon-btn" onClick={()=>favoriteRoute(a,b)} aria-label="Remove favorite"><X size={16}/></button></div>;})}{!state.favorites.length&&<p>No favorite routes yet.</p>}</div>
-        <h2>Recently viewed</h2>{state.recent.slice(0,5).map(j=><JourneyCard key={j.id} j={j}/>)}{!state.recent.length&&<p className="muted">Open segment details to add a recent journey.</p>}
+        <div className="section-row"><h2>Saved journeys</h2></div>{state.saved.some(j=>j.dataType==="operator"&&j.source==="tbo")?state.saved.filter(j=>j.dataType==="operator"&&j.source==="tbo").map(j=><JourneyCard key={j.id} j={j}/>):<div className="empty-state">Save a journey from search results to see it here.</div>}
+        <h2>Recent searches</h2><div className="panel">{state.history.filter(q=>/^(airport:[A-Z]{3}|bus:\d+|geo:[A-Za-z0-9_-]{1,160})$/.test(q.origin)).slice(0,10).map((q,i)=><button className="history-row" key={i} onClick={()=>{setType("One way");setSearchMode(q.origin.startsWith("airport:")?"flight":"bus");setLegs([{origin:q.origin,destination:q.destination,date:q.date}]);navigate("Discover");notify("Search restored.");}}>{byId[q.origin]?.name} → {byId[q.destination]?.name}<small>{q.date}</small></button>)}{!state.history.length&&<p>No searches yet.</p>}</div>
+        <h2>Favorite routes</h2><div className="panel">{state.favorites.filter(key=>/^(airport:[A-Z]{3}|bus:\d+|geo:[A-Za-z0-9_-]{1,160})\|/.test(key)).map(key=>{const [a,b]=key.split("|");return <div className="history-row" key={key}><button className="text-btn" onClick={()=>{if(byId[a]&&byId[b]){setType("One way");setSearchMode(a.startsWith("airport:")?"flight":"bus");setLegs([{origin:a,destination:b,date:initialDate()}]);navigate("Discover");}}}>{byId[a]?.name} → {byId[b]?.name}</button><button className="icon-btn" onClick={()=>favoriteRoute(a,b)} aria-label="Remove favorite"><X size={16}/></button></div>;})}{!state.favorites.length&&<p>No favorite routes yet.</p>}</div>
+        <h2>Recently viewed</h2>{state.recent.filter(j=>j.dataType==="operator"&&j.source==="tbo").slice(0,5).map(j=><JourneyCard key={j.id} j={j}/>)}{!state.recent.length&&<p className="muted">Open segment details to add a recent journey.</p>}
       </>}
       {view==="Compare"&&<><div className="page-title"><div className="eyebrow">SIDE BY SIDE</div><h1>Journey comparison</h1><p>Compare up to four selected journeys.</p></div>
         {compare.length?<><div className="toolbar"><button className="outline" onClick={shareCompare}><Share2 size={16}/> Share link</button><button className="outline" onClick={()=>window.print()}><Printer size={16}/> Print</button><button className="subtle" onClick={()=>setCompare([])}>Clear</button></div>
@@ -413,10 +431,10 @@ export default function TravelApp() {
           <div className="compare-scroll"><table><thead><tr><th>Journey</th>{compare.map(j=><th key={j.id}>{routeLabel(j)}<button className="icon-btn" onClick={()=>toggleCompare(j)} aria-label="Remove"><X size={15}/></button></th>)}</tr></thead>
             <tbody>{compareFields.filter(f=>!hiddenFields.includes(f)).map(field=><tr key={field}><th>{field}</th>{compare.map(j=><td className={bestField(field,j)?"best-value":""} key={j.id}>{fieldValue(field,j)}</td>)}</tr>)}</tbody></table></div></>:<div className="empty-state"><GitCompareArrows size={32}/><h3>No journeys selected</h3><button className="primary" onClick={()=>navigate("Discover")}>Explore journeys</button></div>}
       </>}
-      {view==="Assistant"&&<><div className="page-title"><div className="eyebrow">TRIP PLANNING</div><h1>Travel assistant</h1><p>Ask the demo planner to compare routes in the sample network.</p></div>
+      {view==="Assistant"&&<><div className="page-title"><div className="eyebrow">TRIP PLANNING</div><h1>Travel assistant</h1><p>Get guidance on searching live transport sources.</p></div>
         <div className="panel chat-panel"><div className="chat-log">{!chat.length&&<div className="empty-state"><Sparkles size={28}/><h3>Where would you like to go?</h3><button className="outline" onClick={()=>setAssistantText("Compare Vijayawada to New Delhi")}>Try “Vijayawada to New Delhi”</button></div>}
           {chat.map((c,i)=><div className={"chat-bubble "+(c.who==="You"?"mine":"")} key={i}><b>{c.who}</b><p>{c.text}</p></div>)}</div>
-          <form className="inline-form" onSubmit={sendAssistant}><input value={assistantText} onChange={e=>setAssistantText(e.target.value)} maxLength={1000} placeholder="Ask about a route…" required/><button className="primary" disabled={busy}><Send size={17}/> Send</button></form></div></>}
+          <form className="inline-form" onSubmit={sendAssistant}><input value={assistantText} onChange={e=>setAssistantText(e.target.value)} maxLength={1000} placeholder="Ask for search guidance…" required/><button className="primary" disabled={busy}><Send size={17}/> Send</button></form></div></>}
       {view==="Community"&&<><div className="page-title"><div className="eyebrow">TRAVELLER NOTES</div><h1>Community</h1><p>Reviews and tips moderated before publication.</p></div><button className="primary" onClick={()=>{if(!user){setAuthMode("login");setModal("auth");}else setModal("review");}}><Plus size={17}/> Write a review</button>
         {reviews.length?reviews.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.rating} / 5 STARS</div><h3>{r.subject}</h3><p>{r.body}</p><small>By {r.name}</small></div>):<div className="empty-state">No published reviews yet.</div>}</>}
       {view==="Account"&&<><div className="page-title"><div className="eyebrow">PREFERENCES</div><h1>Account settings</h1><p>{user?user.name+" · "+user.email:"Guest settings are saved on this device."}</p></div>
@@ -440,12 +458,12 @@ export default function TravelApp() {
       {view==="Admin"&&<><div className="page-title"><div className="eyebrow">ADMINISTRATION</div><h1>Operations dashboard</h1></div>
         {adminData?<><div className="admin-stats">{adminData.counts.map(c=><div className="panel" key={c.kind}><small>{c.kind}</small><h2>{c.count}</h2></div>)}</div>
           <div className="panel"><h2>Users</h2>{adminData.users.map(u=><div className="history-row" key={u.id}><span>{u.name} · {u.email} · {u.role}</span>{u.id!==user?.id&&<button className="outline" onClick={()=>{if(confirm("Change this user's role?"))void adminAction("admin/role",{id:u.id,role:u.role==="admin"?"user":"admin"});}}>{u.role==="admin"?"Make user":"Make admin"}</button>}</div>)}</div>
-          <div className="panel"><h2>Provider settings</h2>{[["demo","Illustrative demo network"],["tfl","Transport for London"],["flix","FlixBus India timetable"],["tbo","TBO live bus and flights"]].map(([id,label])=><label className="check-row" key={id}><input type="checkbox" disabled={(id==="demo"&&!config.demo)||(id==="tbo"&&!config.tbo)} checked={(id!=="demo"||config.demo)&&(id!=="tbo"||!!config.tbo)&&!adminData.settings?.providers?.disabled?.includes(id)} onChange={e=>{const disabled=adminData.settings?.providers?.disabled??[];void adminAction("admin/settings",{key:"providers",value:{disabled:e.target.checked?disabled.filter(x=>x!==id):[...new Set([...disabled,id])]}});}}/> {label}</label>)}<p className="muted">FlixBus requires a timetable import at build time.</p></div>
+          <div className="panel"><h2>Provider settings</h2>{[["tbo","TBO live bus and flights"]].map(([id,label])=><label className="check-row" key={id}><input type="checkbox" disabled={!config.tbo} checked={!!config.tbo&&!adminData.settings?.providers?.disabled?.includes(id)} onChange={e=>{const disabled=(adminData.settings?.providers?.disabled??[]).filter(x=>x==="tbo");void adminAction("admin/settings",{key:"providers",value:{disabled:e.target.checked?disabled.filter(x=>x!==id):[...new Set([...disabled,id])]}});}}/> {label}</label>)}<p className="muted">Live supplier access is required.</p></div>
           <div className="panel"><h2>Site announcement</h2><form className="inline-form" onSubmit={e=>{e.preventDefault();const text=String(new FormData(e.currentTarget).get("announcement"));void adminAction("admin/settings",{key:"announcement",value:{text}});setConfig(c=>({...c,announcement:text}));}}><input name="announcement" maxLength={250} defaultValue={adminData.settings?.announcement?.text??""} placeholder="Announcement text"/><button className="primary">Save</button></form></div>
           <div className="panel"><h2>Review moderation</h2>{adminData.reviews.map(r=><div className="history-row" key={r.id}><span>{r.subject} · {r.status}</span>{r.status==="pending"&&["published","rejected"].map(status=><button className="outline" key={status} onClick={()=>void api("admin/moderate",{id:r.id,status}).then(()=>navigate("Admin")).catch(e=>notify(e.message))}>{status}</button>)}</div>)}</div>
           <div className="panel"><h2>Audit events</h2>{adminData.events.slice(0,30).map((e,i)=><p key={i}>{String(e.kind)} · {String(e.created_at)}</p>)}</div></>:<p>Loading admin data…</p>}</>}
     </main>}
-    <footer className="site-footer"><div className="container"><Logo/><span>Verify all travel details with operators.</span><button className="text-btn" onClick={()=>setModal("feedback")}>Feedback</button></div></footer>
+    <footer className="site-footer"><div className="container"><Logo/><span>Location data © <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a> · Verify travel details with operators.</span><button className="text-btn" onClick={()=>setModal("feedback")}>Feedback</button></div></footer>
     {compare.length>0&&view!=="Compare"&&<button className="compare-float" onClick={()=>navigate("Compare")}><GitCompareArrows size={18}/> Compare ({compare.length}) <ArrowRight size={16}/></button>}
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal==="tfl"&&<Modal title="London line status" onClose={()=>setModal(null)}><p className="muted">Powered by Transport for London.</p>{tflError?<p>{tflError}</p>:!tflLines?<p>Loading status…</p>:tflLines.map(l=><div className="history-row" key={l.id}><b>{l.name}</b><span>{l.status||"Unknown"}</span></div>)}</Modal>}
@@ -472,16 +490,15 @@ export default function TravelApp() {
         {error&&<p className="error">{error}</p>}<button className="primary" disabled={busy}>{busy?"Please wait…":"Continue"}</button>
       </form></Modal>}
     {modal==="filters"&&<Modal title="Journey filters" onClose={()=>setModal(null)}>
-      <div className="form-stack"><label>Transport modes</label><div className="filter-modes">{modes.map(m=><button className={"outline "+(chosenModes.includes(m)?"chosen":"")} key={m} onClick={()=>toggleMode(m)}><ModeIcon mode={m}/>{m}</button>)}</div>
-        <small>Leave modes empty to include all. Selected modes restrict every segment.</small>
+      <div className="form-stack">
         <label>Maximum transfers<select value={maxTransfers} onChange={e=>setMaxTransfers(+e.target.value)}>{[0,1,2,3].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <label>Maximum total budget (INR)<input type="number" min="1" value={budget} onChange={e=>setBudget(e.target.value)} placeholder="Any budget"/></label>
         <label>Maximum duration (hours)<input type="number" min="1" value={duration} onChange={e=>setDuration(e.target.value)} placeholder="Any duration"/></label>
         <label>Earliest departure<input type="time" value={earliest} onChange={e=>setEarliest(e.target.value)}/></label>
         <label>Latest arrival<input type="time" value={latest} onChange={e=>setLatest(e.target.value)}/></label>
         <label className="check-row"><input type="checkbox" checked={flexible} onChange={e=>setFlexible(e.target.checked)}/> Include one day before and after</label>
-        <div className="toolbar"><button className="outline" onClick={()=>{setChosenModes([]);setBudget("");setDuration("");setMaxTransfers(2);setEarliest("");setLatest("");setFlexible(false);}}>Reset</button><button className="primary" onClick={()=>setModal(null)}>Apply filters</button></div></div></Modal>}
-    {modal==="map"&&mapJourney&&<Modal title="Journey route" wide onClose={()=>setModal(null)}><p>{routeLabel(mapJourney)}</p><RouteMap journey={mapJourney}/><small>Illustrative route geometry · Map tiles © OpenStreetMap contributors</small></Modal>}
+        <div className="toolbar"><button className="outline" onClick={()=>{setBudget("");setDuration("");setMaxTransfers(2);setEarliest("");setLatest("");setFlexible(false);}}>Reset</button><button className="primary" onClick={()=>setModal(null)}>Apply filters</button></div></div></Modal>}
+    {modal==="map"&&mapJourney&&<Modal title="Journey route" wide onClose={()=>setModal(null)}><p>{routeLabel(mapJourney)}</p><RouteMap journey={mapJourney}/><small>Straight-line route geometry · Map tiles © OpenStreetMap contributors</small></Modal>}
     {modal==="plan"&&<Modal title="Create trip plan" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget),id=crypto.randomUUID();updateState(s=>({...s,plans:[{id,title:String(f.get("title")),date:String(f.get("date")),budget:Number(f.get("budget")),checklist:[],expenses:[],journeyIds:[],notes:""},...s.plans]}));setPlanId(id);setModal(null);notify("Trip plan created");}}>
       <label>Plan name<input name="title" required maxLength={120}/></label><label>Start date<input name="date" type="date" defaultValue={initialDate()} required/></label><label>Budget in INR<input name="budget" type="number" min="0" defaultValue="0" required/></label><button className="primary">Create plan</button></form></Modal>}
     {modal==="traveler"&&<Modal title="Add traveller" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);updateState(s=>({...s,travelers:[...s.travelers,{name:String(f.get("name")),category:String(f.get("category")) as "Adult"|"Child"|"Senior"}]}));setModal(null);}}>

@@ -9,6 +9,7 @@ import {assistantReply} from "@/lib/assistant";
 import {weatherFor,statusProviders} from "@/lib/live";
 import {tflStatus} from "@/lib/tfl";
 import {tboReady,tboSupports} from "@/lib/tbo";
+import {resolvePlaces,searchPlaces} from "@/lib/catalog";
 import {mailReady,sendReset} from "@/lib/mail";
 import {randomBytes,createHash} from "node:crypto";
 export const runtime="nodejs";
@@ -17,6 +18,7 @@ type Context={params:Promise<{path:string[]}>};
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const credentials=z.object({email:z.email().max(254),password:z.string().min(10).max(128),name:z.string().min(2).max(80).optional()});
 const ip=(req:NextRequest)=>req.headers.get("x-nf-client-connection-ip")??req.headers.get("x-forwarded-for")?.split(",")[0]??"local";
+const supplierClientIp=(req:NextRequest)=>req.headers.get("x-nf-client-connection-ip")??(process.env.NODE_ENV==="development"?process.env.TBO_SERVER_IP:undefined);
 function sameOrigin(req:NextRequest) {
   const origin=req.headers.get("origin");
   if(!origin) return false;
@@ -28,13 +30,20 @@ function sameOrigin(req:NextRequest) {
 export async function GET(req:NextRequest,ctx:Context) {
   const action=(await ctx.params).path.join("/");
   try {
+    if(action==="locations") {
+      const q=req.nextUrl.searchParams.get("q")??"",kind=req.nextUrl.searchParams.get("kind");
+      const ids=(req.nextUrl.searchParams.get("ids")??"").split(",").filter(Boolean).slice(0,20);
+      if(ids.length)return json({places:await resolvePlaces(ids,supplierClientIp(req))});
+      if(q.length>100||kind!=="bus"&&kind!=="flight")return json({places:[]});
+      return json({places:await searchPlaces(q,kind,supplierClientIp(req))});
+    }
     if(action==="config") {
       let announcement="";
       if(databaseReady()) try {
         const {rows}=await db().query("SELECT value FROM site_settings WHERE key='announcement'");
         announcement=String(rows[0]?.value?.text??"");
       } catch {}
-      return json({database:databaseReady(),google:!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET),github:!!(process.env.GITHUB_CLIENT_ID&&process.env.GITHUB_CLIENT_SECRET),demo:process.env.ENABLE_DEMO_NETWORK==="true",tbo:tboReady()&&(databaseReady()||process.env.NODE_ENV==="development"),announcement,mail:mailReady()});
+      return json({database:databaseReady(),google:!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET),github:!!(process.env.GITHUB_CLIENT_ID&&process.env.GITHUB_CLIENT_SECRET),tbo:tboReady()&&(databaseReady()||process.env.NODE_ENV==="development"),announcement,mail:mailReady()});
     }
     if(action==="session") return json({user:await currentUser()});
     if(action==="tfl/status") {
@@ -71,7 +80,7 @@ export async function GET(req:NextRequest,ctx:Context) {
         db().query("SELECT kind,count(*)::int AS count FROM events GROUP BY kind"),
         db().query("SELECT key,value FROM site_settings")
       ]);
-      return json({users:users.rows,events:events.rows,reviews:reviews.rows,counts:counts.rows,settings:Object.fromEntries(settings.rows.map(r=>[r.key,r.value])),providers:["demo","tfl","flix","tbo"],database:"connected"});
+      return json({users:users.rows,events:events.rows,reviews:reviews.rows,counts:counts.rows,settings:Object.fromEntries(settings.rows.map(r=>[r.key,r.value])),providers:["tbo"],database:"connected"});
     }
     return json({error:"Not found"},404);
   } catch { return json({error:"Service unavailable. Check database configuration."},503); }
@@ -85,13 +94,17 @@ export async function POST(req:NextRequest,ctx:Context) {
     const body=JSON.parse(raw);
     if(action==="search") {
       const q=searchSchema.parse(body);
+      const locationType=(id:string)=>/^(bus:\d+|geo:[A-Za-z0-9_-]{1,160})$/.test(id)?"bus":/^airport:[A-Z]{3}$/.test(id)?"flight":null;
+      if(!locationType(q.origin)||locationType(q.origin)!==locationType(q.destination))return json({error:"Choose two locations of the same transport type."},400);
+      const resolved=await resolvePlaces([q.origin,q.destination],supplierClientIp(req));
+      if(resolved.length!==2)return json({error:"Supplier locations are unavailable."},400);
       if(!byId[q.origin]||!byId[q.destination]||q.origin===q.destination||!Number.isFinite(Date.parse(q.date))||new Date(q.date).toISOString().slice(0,10)!==q.date) return json({error:"Choose two different places and a valid date."},400);
       let disabled:string[]=[];
       if(databaseReady()) try {
         const {rows}=await db().query("SELECT value FROM site_settings WHERE key='providers'");
         if(Array.isArray(rows[0]?.value?.disabled)) disabled=rows[0].value.disabled;
       } catch {}
-      const clientIp=req.headers.get("x-nf-client-connection-ip")??(process.env.NODE_ENV==="development"?process.env.TBO_SERVER_IP:undefined);
+      const clientIp=supplierClientIp(req);
       let supplierIp=clientIp;
       if(tboReady()&&tboSupports(q)&&supplierIp&&databaseReady()) {
         try {

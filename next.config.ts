@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   poweredByHeader: false,
-  outputFileTracingIncludes: {"/api/**":["./data/flix.generated.json"]},
+  outputFileTracingIncludes: {"/api/**":["./data/airports.json.gz","./data/india-places.json.gz"]},
   async headers() {
     return [{source:"/:path*",headers:[
       {key:"X-Content-Type-Options",value:"nosniff"},

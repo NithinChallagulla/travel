@@ -5,10 +5,15 @@ export const prefsSchema=z.object({
   language:z.enum(["en","hi"]).default("en"), timezone:z.string().max(80).default("Asia/Kolkata"),
   notify:z.boolean().default(false), name:z.string().max(80).default("")
 });
-const operatorPlace=z.object({id:z.string().regex(/^(tfl|flix):[-a-zA-Z0-9.,_]+$/),name:z.string().max(200),
+const operatorPlace=z.object({id:z.string().regex(/^(tfl|flix|airport|bus|geo):[-a-zA-Z0-9.,_]+$/),name:z.string().max(200),
   country:z.string(),kind:z.enum(["City","Airport","Station","Port"]),lat:z.number().min(-90).max(90),
-  lng:z.number().min(-180).max(180),zone:z.string()}).refine(p=>p.kind==="Station"&&
-    (p.id.startsWith("tfl:")?p.country==="UK"&&p.zone==="Europe/London":p.country==="India"&&p.zone==="Asia/Kolkata"));
+  lng:z.number().min(-180).max(180),zone:z.string().max(80)}).refine(p=>{
+    try {new Intl.DateTimeFormat("en",{timeZone:p.zone});}catch{return false;}
+    if(p.id.startsWith("airport:"))return p.kind==="Airport"&&/^airport:[A-Z]{3}$/.test(p.id);
+    if(p.id.startsWith("bus:"))return p.kind==="City"&&p.country==="India"&&p.zone==="Asia/Kolkata"&&/^bus:\d+$/.test(p.id);
+    if(p.id.startsWith("geo:"))return p.kind==="City"&&p.country==="India"&&p.zone==="Asia/Kolkata"&&/^geo:[A-Za-z0-9_-]{1,160}$/.test(p.id);
+    return p.kind==="Station"&&(p.id.startsWith("tfl:")?p.country==="UK"&&p.zone==="Europe/London":p.country==="India"&&p.zone==="Asia/Kolkata");
+  });
 export const journeySchema=z.object({
   id:z.string().max(1500),segments:z.array(z.object({
     from:z.string(),to:z.string(),mode:z.enum(["Flight","Train","Bus","Metro","Ferry","Taxi","Car","Walk","Cycle"]),
@@ -23,7 +28,7 @@ export const journeySchema=z.object({
     boarding:z.array(z.string().max(200)).max(20).optional(),dropping:z.array(z.string().max(200)).max(20).optional()}).optional()
 }).refine(j=>j.segments.every(s=>(!!byId[s.from]||s.fromPlace?.id===s.from)&&(!!byId[s.to]||s.toPlace?.id===s.to)),"Unknown journey location");
 export const searchSchema=z.object({
-  origin:z.string().max(80),destination:z.string().max(80),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  origin:z.string().max(200),destination:z.string().max(200),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   maxTransfers:z.number().int().min(0).max(3).optional(),budget:z.number().positive().optional(),
   maxDuration:z.number().positive().optional(),modes:z.array(z.enum(["Flight","Train","Bus","Metro","Ferry","Taxi","Car","Walk","Cycle"])).max(9).optional(),
   sort:z.enum(["best","cheapest","fastest","direct"]).optional(),passengers:z.number().int().min(1).max(12).optional(),
@@ -32,7 +37,7 @@ export const searchSchema=z.object({
 export const stateSchema=z.object({
   prefs:prefsSchema.default({currency:"INR",language:"en",timezone:"Asia/Kolkata",notify:false,name:""}),
   saved:z.array(journeySchema).max(100).default([]),
-  favorites:z.array(z.string().max(80)).max(100).default([]),
+  favorites:z.array(z.string().max(420)).max(100).default([]),
   history:z.array(searchSchema).max(50).default([]),
   recent:z.array(journeySchema).max(30).default([]),
   travelers:z.array(z.object({name:z.string().min(1).max(80),category:z.enum(["Adult","Child","Senior"])})).max(12).default([]),
